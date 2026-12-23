@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,7 +35,6 @@ import (
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/githuboutbox"
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/gitops"
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/gitworktree"
-	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/pricing"
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/protocol"
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/providerusage"
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/relay"
@@ -113,28 +113,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	discoveryCtx, cancelDiscovery := context.WithTimeout(context.Background(), 5*time.Second)
-	discoveredModels, discoveryErr := toolconfig.DiscoverCodexModels(discoveryCtx, "codex")
-	cancelDiscovery()
-	if discoveryErr == nil {
-		toolConfig = toolconfig.ApplyCodexModels(toolConfig, discoveredModels)
-	} else {
-		slog.Debug("using configured Codex models", "error", discoveryErr)
-	}
+	catalogConfig := toolconfig.Config{Providers: slices.Clone(toolConfig.Providers)}
 	codexAdapter := codex.New("codex")
 	claudeAdapter := claude.New("claude")
 	copilotAdapter := copilot.New("copilot")
 	adapters := []agent.Adapter{codexAdapter, claudeAdapter, copilotAdapter}
-	availabilityCtx, cancelAvailability := context.WithTimeout(context.Background(), 5*time.Second)
-	availableProviders := agent.AvailableProviders(availabilityCtx, []agent.Adapter{codexAdapter, claudeAdapter})
-	cancelAvailability()
-	// Copilot is offered without a startup probe. Its adapter checks the CLI when a Run starts.
-	availableProviders[protocol.AgentCopilot] = true
-	for name, available := range availableProviders {
-		if !available {
-			slog.Info("agent CLI is not installed; hiding it from the provider list", "provider", name)
-		}
-	}
 	modelConfigMu := sync.Mutex{}
 	if *runtimeFile == "" {
 		*runtimeFile = filepath.Join(*dataDir, "runtime.json")
@@ -173,48 +156,9 @@ func run() error {
 		recordInterruptedRunFailures(context.Background(), store, interrupted, now)
 	}
 	defer store.Close()
-	pricingModels := make(map[string][]string)
-	fallbackModels := make(map[string]string)
-	for _, provider := range toolConfig.Providers {
-		pricingModels[string(provider.ID)] = provider.Models
-		fallback := provider.DefaultModel
-		if fallback == "" && len(provider.Models) > 0 {
-			fallback = provider.Models[0]
-		}
-		if fallback != "auto" {
-			fallbackModels[string(provider.ID)] = fallback
-		}
-	}
-	pricingCtx, cancelPricing := context.WithTimeout(context.Background(), 10*time.Second)
-	fetcher := pricing.Fetcher{}
-	for _, value := range fetcher.Refresh(pricingCtx, pricingModels) {
-		_ = store.UpsertModelPricing(pricingCtx, value)
-	}
-	for _, value := range pricing.Static() {
-		_ = store.UpsertModelPricing(pricingCtx, value)
-	}
-	for i := range toolConfig.Providers {
-		for _, model := range toolConfig.Providers[i].Models {
-			p, pErr := store.GetModelPricing(pricingCtx, string(toolConfig.Providers[i].ID), model)
-			if pErr != nil {
-				continue
-			}
-			if toolConfig.Providers[i].Pricing == nil {
-				toolConfig.Providers[i].Pricing = make(map[string]*protocol.ModelPricingInfo)
-			}
-			toolConfig.Providers[i].Pricing[model] = &protocol.ModelPricingInfo{
-				InputPerMillion:  p.InputPerMillion,
-				OutputPerMillion: p.OutputPerMillion,
-			}
-		}
-	}
-	if backfilled, backfillErr := store.BackfillRunCosts(pricingCtx, fallbackModels); backfillErr != nil {
-		slog.Warn("historical run cost backfill failed", "error", backfillErr)
-	} else if backfilled > 0 {
-		slog.Info("backfilled historical run costs", "count", backfilled)
-	}
-	cancelPricing()
 	if *backfillCosts {
+		catalogConfig = discoverCodexModels(context.Background(), catalogConfig)
+		refreshModelPricing(context.Background(), store, catalogConfig.Providers)
 		return nil
 	}
 	checkpointManager, err := checkpoint.New()
@@ -495,6 +439,21 @@ func run() error {
 	}
 	defer os.Remove(*runtimeFile)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	providersReady := make(chan struct{})
+	var providers []protocol.Provider
+	waitForProviders := func(requestCtx context.Context) error {
+		select {
+		case <-providersReady:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-requestCtx.Done():
+			return requestCtx.Err()
+		}
+	}
+	// The HTTP handlers may update the persisted upstreams as soon as Serve starts.
+	startupUpstreams := slices.Clone(toolConfig.Upstreams)
 	httpServer := &http.Server{
 		Handler: server.New(server.Config{
 			Version:           version,
@@ -508,8 +467,16 @@ func run() error {
 			RunController:     runs,
 			ChangeReader:      store,
 			RestoreController: restores,
-			Providers:         filterAvailableProviders(toolConfig.Providers, availableProviders),
-			ModelSetter: func(_ context.Context, provider protocol.AgentName, model string) error {
+			ListProviders: func(ctx context.Context) ([]protocol.Provider, error) {
+				if err := waitForProviders(ctx); err != nil {
+					return nil, err
+				}
+				return providers, nil
+			},
+			ModelSetter: func(ctx context.Context, provider protocol.AgentName, model string) error {
+				if err := waitForProviders(ctx); err != nil {
+					return err
+				}
 				modelConfigMu.Lock()
 				defer modelConfigMu.Unlock()
 				return toolconfig.SaveDefaultModel(resolvedConfigPath, &toolConfig, provider, model)
@@ -550,8 +517,27 @@ func run() error {
 		serveErr <- httpServer.Serve(listener)
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	// CLI probes and pricing may take seconds. Only the provider catalog needs
+	// their results, so serve the Web UI and unrelated APIs while they run.
+	go func() {
+		defer close(providersReady)
+		availability := make(chan map[protocol.AgentName]bool, 1)
+		go func() {
+			checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			availability <- checkProviderAvailability(checkCtx, []agent.Adapter{codexAdapter, claudeAdapter})
+		}()
+		catalog := discoverCodexModels(ctx, catalogConfig)
+		refreshModelPricing(ctx, store, catalog.Providers)
+		providers = filterAvailableProviders(catalog.Providers, <-availability)
+		modelConfigMu.Lock()
+		toolConfig.Providers = catalog.Providers
+		modelConfigMu.Unlock()
+	}()
+	defer func() {
+		stop()
+		<-providersReady
+	}()
 
 	// ADR-009: accept lower-node relay connections on a listener separate
 	// from the loopback-only one above, and/or dial out as a lower node.
@@ -578,7 +564,7 @@ func run() error {
 	// (toolConfig.Upstreams) is what a bare restart without flags resumes.
 	// --upstream-url etc., when given, additionally dials one more upstream
 	// for this run only, under a fixed id that is never persisted.
-	for _, config := range toolConfig.Upstreams {
+	for _, config := range startupUpstreams {
 		clientSupervisor.Set(config.ID, config)
 	}
 	if *upstreamURL != "" {
@@ -665,7 +651,7 @@ func closeExpiredSessions(ctx context.Context, store *storesqlite.Store, session
 	closed := 0
 	var cursor *protocol.SessionCursor
 	for {
-		page, err := store.ListSessions(ctx, 100, cursor, protocol.SessionActive)
+		page, err := store.ListSessions(ctx, 100, cursor, protocol.SessionActive, "")
 		if err != nil {
 			return closed, fmt.Errorf("list active sessions: %w", err)
 		}

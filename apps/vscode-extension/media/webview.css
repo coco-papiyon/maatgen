@@ -46,6 +46,7 @@ button { font: inherit; }
 .status-dot { width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--vscode-disabledForeground); }
 .status-dot.connected { background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 14%, transparent); }
 .session-history-list { display: grid; gap: 4px; max-height: 120px; overflow: auto; padding: 0 6px 6px; }
+.session-repository { display: block; width: calc(100% - 12px); margin: 0 6px 6px; padding: 4px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); }
 .history-item { display: grid; gap: 2px; padding: 7px 8px; color: var(--vscode-foreground); text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
 .history-item:hover { background: var(--vscode-list-hoverBackground); }.history-item.selected { border-color: var(--vscode-focusBorder); background: var(--panel); cursor: default; }
 .history-item strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }.history-item span { color: var(--muted); font: 9px var(--vscode-editor-font-family); }

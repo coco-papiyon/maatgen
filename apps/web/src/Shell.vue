@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, provide, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { useAgentApi } from './github/useAgentApi';
 import { githubRepositoryStatus, watchGitHubRepository } from './github/repository';
 import { remoteGroups, selectRemote, selectedRemoteKey } from './github/repositories';
 import NodeSelector from './NodeSelector.vue';
 import { selectedNodeId } from './nodes';
+import { sessionRepositoryFilterKey, type SessionRepository } from './session-repositories';
 
 const route = useRoute();
 const api = useAgentApi();
@@ -23,6 +24,23 @@ function routeName(): string {
 
 const isIssuesArea = computed(() => routeName().startsWith('github-issue'));
 const isPullsArea = computed(() => routeName().startsWith('github-pull'));
+const isSessionsArea = computed(() => routeName() === 'sessions');
+const sessionRepository = ref<SessionRepository | null>(null);
+const sessionRepositories = ref<SessionRepository[]>([]);
+provide(sessionRepositoryFilterKey, { selection: sessionRepository, options: sessionRepositories });
+function repositoryKey(repository: SessionRepository) {
+  return JSON.stringify([repository.nodeId, repository.workspace]);
+}
+const sessionRepositoryKey = computed({
+  get: () => sessionRepository.value ? repositoryKey(sessionRepository.value) : '',
+  set: (key) => {
+    sessionRepository.value = sessionRepositories.value.find((repository) => repositoryKey(repository) === key) ?? null;
+  },
+});
+watch(isSessionsArea, () => {
+  sessionRepository.value = null;
+  sessionRepositories.value = [];
+});
 
 function onRemoteChange(event: Event) {
   selectRemote((event.target as HTMLSelectElement).value);
@@ -39,7 +57,19 @@ function onRemoteChange(event: Event) {
       <RouterLink :to="navigationTarget('github-settings')" class="shell-nav-link" :class="{ active: routeName() === 'github-settings' }">設定</RouterLink>
       <RouterLink :to="navigationTarget('server-settings')" class="shell-nav-link" :class="{ active: routeName() === 'server-settings' }">サーバ</RouterLink>
       <select
-        v-if="remoteGroups.length"
+        v-if="isSessionsArea"
+        v-model="sessionRepositoryKey"
+        class="shell-repository"
+        aria-label="セッションのリポジトリ"
+        :title="sessionRepository?.workspace ?? 'All'"
+      >
+        <option value="">All</option>
+        <option v-for="repository in sessionRepositories" :key="repositoryKey(repository)" :value="repositoryKey(repository)">
+          {{ repository.workspace }}<template v-if="repository.nodeId !== 'local'"> · {{ repository.nodeName }}</template>
+        </option>
+      </select>
+      <select
+        v-else-if="remoteGroups.length"
         class="shell-repository"
         :class="githubRepositoryStatus"
         aria-label="リモートリポジトリ"

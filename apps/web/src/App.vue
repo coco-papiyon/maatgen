@@ -9,6 +9,7 @@ import { githubWorkspace } from './github/workspace';
 import { renderMarkdown } from './markdown';
 import { colorForNode } from './nodeColors';
 import { initializeNodes, nodes, selectNode, selectedNode, selectedNodeId } from './nodes';
+import { sessionRepositoryFilterKey } from './session-repositories';
 import UsageBarChart, { type UsageSeriesDef, type UsageStackedPeriod } from './UsageBarChart.vue';
 
 const USAGE_PROVIDER_ORDER = ['codex', 'claude', 'copilot'] as const;
@@ -77,6 +78,17 @@ const sessionStatusFilter = ref<SessionStatusFilter>(
 const showAllServersKey = 'maatgen.showAllServers';
 const showAllServers = ref(localStorage.getItem(showAllServersKey) !== '0');
 const allServerSessions = ref<NodeScopedSession[]>([]);
+const repositoryFilter = inject(sessionRepositoryFilterKey, null);
+const repositoryQuery = computed(() => {
+  const repository = repositoryFilter?.selection.value;
+  return repository && (showAllServers.value || repository.nodeId === selectedNodeId.value)
+    ? { repository, status: sessionStatusFilter.value }
+    : null;
+});
+const repositorySessions = ref<AgentSession[]>([]);
+const repositoryNextCursor = ref('');
+const sidebarNextCursor = computed(() => repositoryQuery.value ? repositoryNextCursor.value : showAllServers.value ? '' : nextSessionCursor.value);
+let repositoryOptionsRequest = 0;
 // Set by openSessionListItem just before switching to a different node so
 // that loadNodeContext's watcher-driven reload opens this specific Session
 // instead of falling back to "first active" — the watcher fires
@@ -89,6 +101,10 @@ interface SessionListItem {
   nodeName?: string;
 }
 const displayedSessions = computed<SessionListItem[]>(() => {
+  if (repositoryQuery.value) {
+    const { nodeId, nodeName } = repositoryQuery.value.repository;
+    return repositorySessions.value.map((session) => ({ session, nodeId, nodeName: showAllServers.value ? nodeName : undefined }));
+  }
   if (showAllServers.value) {
     return allServerSessions.value.map((session) => ({ session, nodeId: session.nodeId, nodeName: session.nodeName }));
   }
@@ -583,6 +599,8 @@ async function loadWorkspaceContextForCurrentNode() {
 }
 
 async function loadNodeContext(nodeId: string) {
+  const targetId = pendingSessionId;
+  pendingSessionId = undefined;
   eventStream?.stop();
   eventStream = undefined;
 
@@ -597,17 +615,16 @@ async function loadNodeContext(nodeId: string) {
   if (node && node.status !== 'connected') {
     // Offline node: nothing to fetch. The template shows an empty state
     // from selectedNode.status instead of an error.
-    pendingSessionId = undefined;
     return;
   }
 
   await act(async () => {
     await loadWorkspaceContextForCurrentNode();
-    const target = pendingSessionId
-      ? sessions.value.find((session) => session.id === pendingSessionId)
+    if (selectedNodeId.value !== nodeId) return;
+    const target = targetId
+      ? sessions.value.find((session) => session.id === targetId) ?? await api.getSession(targetId)
       : sessions.value.find((session) => session.status === 'active') ?? sessions.value[0];
-    pendingSessionId = undefined;
-    if (target) await selectSession(target);
+    if (target && selectedNodeId.value === nodeId) await selectSession(target);
   });
 }
 
@@ -748,27 +765,68 @@ function parseApprovalRule(value: string): string[] {
 }
 
 async function refreshSessions(reset = false) {
-  const page = await api.listSessions(undefined, 25, sessionStatusFilter.value);
+  const nodeId = selectedNodeId.value;
+  const status = sessionStatusFilter.value;
+  const page = await api.listSessions(undefined, 25, status);
+  if (nodeId !== selectedNodeId.value || status !== sessionStatusFilter.value) return;
   if (reset || sessions.value.length === 0) {
     sessions.value = page.sessions;
     nextSessionCursor.value = page.nextCursor ?? '';
   } else {
-    // Sessions outside the refreshed window (loaded via "load more") are kept as-is;
-    // sessions within the window that are no longer returned (e.g. closed and now
-    // filtered out) are dropped instead of lingering in the sidebar.
-    const newestIDs = new Set(page.sessions.map((session) => session.id));
-    const oldestFetched = page.sessions.at(-1)?.createdAt;
-    const preserved = sessions.value.filter((session) => {
-      if (newestIDs.has(session.id)) return false;
-      return oldestFetched === undefined || session.createdAt < oldestFetched;
-    });
-    sessions.value = [...page.sessions, ...preserved];
+    sessions.value = mergeSessionPage(sessions.value, page.sessions);
   }
   if (selected.value) {
     selected.value = sessions.value.find((item) => item.id === selected.value?.id) ?? selected.value;
   }
   await refreshUnreadSessions(sessions.value);
-  if (nodeContextReady && showAllServers.value) await refreshAllServerSessions();
+  if (nodeContextReady) await refreshSessionSidebar(reset);
+}
+
+function mergeSessionPage(previous: AgentSession[], page: AgentSession[]) {
+  // Keep sessions loaded beyond the refreshed first page.
+  const oldestFetched = page.at(-1)?.createdAt;
+  if (oldestFetched === undefined) return page;
+  const newestIDs = new Set(page.map((session) => session.id));
+  return [...page, ...previous.filter((session) => !newestIDs.has(session.id) && session.createdAt < oldestFetched)];
+}
+
+async function refreshRepositoryOptions() {
+  if (!repositoryFilter) return;
+  const request = ++repositoryOptionsRequest;
+  const candidates = nodes.value.filter((node) => node.status === 'connected' && (showAllServers.value || node.id === selectedNodeId.value));
+  const selection = repositoryFilter.selection.value;
+  if (selection && !candidates.some((node) => node.id === selection.nodeId)) repositoryFilter.selection.value = null;
+  const options = await Promise.all(candidates.map(async (node) => {
+    try {
+      const workspaces = await api.listSessionRepositories(node.id);
+      return workspaces.map((workspace) => ({ nodeId: node.id, nodeName: node.name, workspace }));
+    } catch {
+      return repositoryFilter.options.value.filter((repository) => repository.nodeId === node.id);
+    }
+  }));
+  if (request !== repositoryOptionsRequest) return;
+  repositoryFilter.options.value = options.flat();
+  const selected = repositoryFilter.selection.value;
+  if (selected && !repositoryFilter.options.value.some((repository) => repository.nodeId === selected.nodeId && repository.workspace === selected.workspace)) {
+    repositoryFilter.selection.value = null;
+  }
+}
+
+async function refreshSessionSidebar(reset = false) {
+  const query = repositoryQuery.value;
+  if (!query) {
+    if (showAllServers.value) await refreshAllServerSessions();
+    return;
+  }
+  const page = await api.listSessions(undefined, 25, query.status, query.repository);
+  if (query !== repositoryQuery.value) return;
+  if (reset || repositorySessions.value.length === 0 || !page.nextCursor) {
+    repositorySessions.value = page.sessions;
+    repositoryNextCursor.value = page.nextCursor ?? '';
+  } else {
+    repositorySessions.value = mergeSessionPage(repositorySessions.value, page.sessions);
+  }
+  if (query.repository.nodeId === selectedNodeId.value) await refreshUnreadSessions(page.sessions);
 }
 
 // ADR-009 Decision 5.1: refreshes the cross-server aggregate list. Kept
@@ -782,11 +840,9 @@ async function refreshAllServerSessions() {
 
 async function toggleShowAllServers() {
   localStorage.setItem(showAllServersKey, showAllServers.value ? '1' : '0');
-  if (showAllServers.value) {
-    await act(async () => {
-      await refreshAllServerSessions();
-    });
-  }
+  await act(async () => {
+    await Promise.all([refreshSessionSidebar(true), refreshRepositoryOptions()]);
+  });
 }
 
 function sessionDotStyle(status: AgentSession['status'], nodeId: string): { background: string; boxShadow: string } | undefined {
@@ -837,14 +893,22 @@ function markSessionRead(sessionID: string, sequence: number) {
 }
 
 async function loadMoreSessions() {
-  if (!nextSessionCursor.value || loadingMoreSessions.value) return;
+  const cursor = sidebarNextCursor.value;
+  if (!cursor || loadingMoreSessions.value) return;
+  const query = repositoryQuery.value;
+  const status = sessionStatusFilter.value;
+  const nodeId = selectedNodeId.value;
   loadingMoreSessions.value = true;
   try {
-    const page = await api.listSessions(nextSessionCursor.value, 25, sessionStatusFilter.value);
-    const known = new Set(sessions.value.map((session) => session.id));
-    sessions.value.push(...page.sessions.filter((session) => !known.has(session.id)));
-    nextSessionCursor.value = page.nextCursor ?? '';
-    await refreshUnreadSessions(page.sessions);
+    const page = await api.listSessions(cursor, 25, status, query?.repository);
+    if (query !== repositoryQuery.value || cursor !== sidebarNextCursor.value || status !== sessionStatusFilter.value) return;
+    if (!query && nodeId !== selectedNodeId.value) return;
+    const items = query ? repositorySessions : sessions;
+    const nextCursor = query ? repositoryNextCursor : nextSessionCursor;
+    const known = new Set(items.value.map((session) => session.id));
+    items.value.push(...page.sessions.filter((session) => !known.has(session.id)));
+    nextCursor.value = page.nextCursor ?? '';
+    if (!query || query.repository.nodeId === selectedNodeId.value) await refreshUnreadSessions(page.sessions);
   } catch (cause) {
     handleFailure(cause);
   } finally {
@@ -856,7 +920,6 @@ async function changeSessionStatusFilter() {
   localStorage.setItem(sessionStatusFilterKey, sessionStatusFilter.value);
   await act(async () => {
     await refreshSessions(true);
-    if (showAllServers.value) await refreshAllServerSessions();
   });
 }
 
@@ -1031,8 +1094,10 @@ async function createSession() {
     if (sessionHostId.value === selectedNodeId.value) {
       await refreshSessions(true);
       await selectSession(created);
+    } else {
+      await refreshSessionSidebar(true);
     }
-    if (showAllServers.value) await refreshAllServerSessions();
+    await refreshRepositoryOptions();
   });
 }
 
@@ -1315,10 +1380,13 @@ async function retryConnection() {
 
 function startSessionPolling() {
   sessionPollTimer = window.setInterval(() => {
-    void refreshSessions().catch((cause) => {
-      handleFailure(cause);
-    });
-    if (showAllServers.value) void refreshAllServerSessions().catch(() => undefined);
+    const node = selectedNode.value;
+    if (!node || node.status === 'connected') {
+      void refreshSessions().catch(handleFailure);
+    } else {
+      void refreshSessionSidebar().catch(handleFailure);
+    }
+    void refreshRepositoryOptions();
   }, 10_000);
 }
 
@@ -1328,6 +1396,7 @@ onMounted(async () => {
   // or offline node id falls back to the empty state below instead of
   // hitting a proxy 404 through the normal Session-loading path.
   await initializeNodes(api).catch(() => undefined);
+  void refreshRepositoryOptions();
   if (!storedSessionHost || !nodes.value.some((node) => node.id === sessionHostId.value && node.status === 'connected')) {
     sessionHostId.value = selectedNodeId.value;
     localStorage.setItem(sessionHostKey, sessionHostId.value);
@@ -1349,14 +1418,13 @@ onMounted(async () => {
       if (firstActive) await selectSession(firstActive);
     });
   }
-  if (showAllServers.value) {
-    await refreshAllServerSessions().catch(() => undefined);
-  }
+  await refreshSessionSidebar().catch(() => undefined);
   startSessionPolling();
   nodeContextReady = true;
 });
 
 onBeforeUnmount(() => {
+  repositoryOptionsRequest++;
   eventStream?.stop();
   window.clearInterval(sessionPollTimer);
   window.clearTimeout(copiedEventTimer);
@@ -1365,7 +1433,14 @@ onBeforeUnmount(() => {
 
 watch(selectedNodeId, (nodeId) => {
   if (!nodeContextReady) return;
+  void refreshRepositoryOptions();
   void loadNodeContext(nodeId);
+});
+
+watch(() => repositoryQuery.value?.repository, () => {
+  repositorySessions.value = [];
+  repositoryNextCursor.value = '';
+  void refreshSessionSidebar(true).catch(handleFailure);
 });
 
 watch(() => selectedNode.value?.status, (status, previousStatus) => {
@@ -1454,7 +1529,7 @@ watch([usageSummaryGranularity, usageSummaryProvider, usageSummaryModel], () => 
           v-for="item in displayedSessions"
           :key="`${item.nodeId}:${item.session.id}`"
           class="session-item"
-          :class="{ selected: selected?.id === item.session.id }"
+          :class="{ selected: selectedNodeId === item.nodeId && selected?.id === item.session.id }"
           @click="openSessionListItem(item)"
           :title="item.session.workspace"
         >
@@ -1469,7 +1544,7 @@ watch([usageSummaryGranularity, usageSummaryProvider, usageSummaryModel], () => 
           <span class="session-time">{{ formatRelativeTime(item.session.createdAt) }}に作成</span>
         </button>
       </nav>
-      <button v-if="!showAllServers && nextSessionCursor" class="load-more" :disabled="loadingMoreSessions" @click="loadMoreSessions">
+      <button v-if="sidebarNextCursor" class="load-more" :disabled="loadingMoreSessions" @click="loadMoreSessions">
         {{ loadingMoreSessions ? 'Loading…' : 'Load more' }}
       </button>
     </aside>

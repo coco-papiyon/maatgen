@@ -100,15 +100,22 @@ export class MockAgentApi implements AgentApi {
     return undefined;
   }
 
-  async listSessions(cursor?: string, limit = 25, status: SessionStatusFilter = 'active') {
+  async listSessions(cursor?: string, limit = 25, status: SessionStatusFilter = 'active', scope?: { nodeId: string; workspace: string }) {
     const offset = cursor ? Number.parseInt(cursor, 10) : 0;
-    const sessions = [...this.sessions.values()].filter((session) => status === 'all' || session.status === status);
+    const items = scope && scope.nodeId !== 'local' ? this.aggregateSessionsOverride?.filter((session) => session.nodeId === scope.nodeId) ?? [] : this.sessions.values();
+    const sessions = [...items].filter((session) => (status === 'all' || session.status === status)
+      && (!scope || (session.workspaceKind === 'git_repository' && session.workspace === scope.workspace)));
     const page = sessions.slice(offset, offset + limit);
     const nextOffset = offset + page.length;
     return clone({
       sessions: page,
       ...(nextOffset < sessions.length ? { nextCursor: String(nextOffset) } : {}),
     });
+  }
+
+  async listSessionRepositories(nodeId: string): Promise<string[]> {
+    const items = nodeId === 'local' ? this.sessions.values() : this.aggregateSessionsOverride?.filter((session) => session.nodeId === nodeId) ?? [];
+    return [...new Set([...items].filter((session) => session.workspaceKind === 'git_repository').map((session) => session.workspace))].sort();
   }
 
   async listAllSessions(limit = 100, status: SessionStatusFilter = 'active') {

@@ -34,7 +34,7 @@ type Config struct {
 	RunController           RunController
 	ChangeReader            ChangeReader
 	RestoreController       RestoreController
-	Providers               []protocol.Provider
+	ListProviders           func(context.Context) ([]protocol.Provider, error)
 	ModelSetter             ModelSetter
 	UsageReader             UsageReader
 	ProviderUsageReader     ProviderUsageReader
@@ -77,7 +77,8 @@ type RuntimeConfigResponse struct {
 }
 
 type SessionReader interface {
-	ListSessions(ctx context.Context, limit int, before *protocol.SessionCursor, status protocol.SessionStatus) ([]protocol.AgentSession, error)
+	ListSessions(ctx context.Context, limit int, before *protocol.SessionCursor, status protocol.SessionStatus, workspace string) ([]protocol.AgentSession, error)
+	ListSessionRepositories(ctx context.Context) ([]string, error)
 	GetSession(ctx context.Context, id string) (protocol.AgentSession, error)
 }
 
@@ -194,8 +195,16 @@ func New(config Config, sessions SessionReader, events EventReader) *Server {
 	mux.Handle("GET /api/v1/runtime-config", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, RuntimeConfigResponse{DefaultWorkspace: config.DefaultWorkspace})
 	}))
-	mux.Handle("GET /api/v1/providers", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		providers := config.Providers
+	mux.Handle("GET /api/v1/providers", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var providers []protocol.Provider
+		if config.ListProviders != nil {
+			var err error
+			providers, err = config.ListProviders(r.Context())
+			if err != nil {
+				writeAPIError(w, http.StatusServiceUnavailable, "providers_unavailable", "provider catalog is unavailable", nil)
+				return
+			}
+		}
 		if providers == nil {
 			providers = []protocol.Provider{}
 		}
@@ -328,7 +337,7 @@ func New(config Config, sessions SessionReader, events EventReader) *Server {
 			if !ok {
 				return
 			}
-			items, err := sessions.ListSessions(r.Context(), limit+1, cursor, status)
+			items, err := sessions.ListSessions(r.Context(), limit+1, cursor, status, r.URL.Query().Get("workspace"))
 			if err != nil {
 				writeStorageError(w, err)
 				return
@@ -346,6 +355,17 @@ func New(config Config, sessions SessionReader, events EventReader) *Server {
 				items = []protocol.AgentSession{}
 			}
 			writeJSON(w, http.StatusOK, sessionListResponse{Sessions: items, NextCursor: nextCursor})
+		}))
+
+		mux.Handle("GET /api/v1/sessions/repositories", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			workspaces, err := sessions.ListSessionRepositories(r.Context())
+			if err != nil {
+				writeStorageError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, struct {
+				Workspaces []string `json:"workspaces"`
+			}{Workspaces: workspaces})
 		}))
 
 		mux.Handle("GET /api/v1/sessions/{id}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

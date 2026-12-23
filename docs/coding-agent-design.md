@@ -354,7 +354,7 @@ Web版とVS Code版のSession履歴では、実行前の`command_approval_reques
 
 GitHub Copilot CLIはprogrammatic modeを使用し、対象Repositoryをcwdとして次の引数で実行する。
 
-Manager起動時にはCopilot CLIの使用可否を確認せず、CopilotをProvider一覧に表示する。Run開始時にAdapterがCLIを確認し、実行できない場合はRunのエラーとして返す。
+ManagerはWeb UIとヘルスチェックの配信を先に開始し、Codex／Claude Codeの使用可否の確認、Codexモデル一覧の取得、料金更新をバックグラウンドで行う。Provider一覧の取得は初期化の完了を待ち、使用可否の確認に失敗したProviderを一覧から除外する。CopilotはProvider一覧に表示し、Run開始時にAdapterがCLIを確認する。実行できない場合はRunのエラーとして返す。
 
 ```text
 copilot -C <repository> --prompt <message> --output-format json \
@@ -1084,6 +1084,8 @@ src/auth.test.ts
 ```
 
 ### サーバ選択
+
+Web版ではSession画面を開いたとき、右上のリポジトリ選択は「All」から始める。「All」ではサーバとSession状態の条件に一致する全リポジトリ・通常DirectoryのSessionを表示する。個別選択では、接続先とリポジトリのWorkspaceパスが一致するSessionだけを一覧に表示する。候補にはGitHub監視未登録のリポジトリも含める。VS Code版もSession履歴で「All」とリポジトリ別表示を切り替えられる。
 
 Web版のサーバ選択プルダウンは共通ナビゲーション右上のリポジトリ選択プルダウン直後に配置し、Session以外の画面でも常時表示する。右上で選択したノードIDはSession一覧のフィルタ条件として共通状態に保持し、Session画面は変更を検知してAPI base path、Session一覧、Providerを選択先へ切り替える。Session作成フォームにはProviderの直下に独立したHostnameプルダウンを表示し、新規Sessionの作成先、作成先で利用可能なProvider、およびWorkspaceのデフォルト値だけを切り替える。Hostnameを変更しても表示中のSession一覧と右上のサーバ選択は変更しない。「全サーバ」は保存設定がない場合にデフォルトで有効とし、有効な間は右上の選択にかかわらず接続可能な全サーバのSessionを一覧表示する。ユーザーが無効にした設定は次回表示にも保持する。Issue／PRの一覧・詳細、Job、GitHub監視設定も右上の選択変更を検知し、選択先サーバーのリポジトリ、ルール、イベント、Providerを再取得する。画面遷移とJob／Issue／PRからSessionへのリンクは`node` queryを保持し、再読み込み後も同じサーバーを選択する。
 

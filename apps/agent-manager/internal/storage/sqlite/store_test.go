@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,7 +100,7 @@ func TestSessionAndRunLifecycle(t *testing.T) {
 		t.Fatalf("closed session = %#v, err = %v", gotSession, err)
 	}
 
-	sessions, err := store.ListSessions(ctx, 10, nil, "")
+	sessions, err := store.ListSessions(ctx, 10, nil, "", "")
 	if err != nil || len(sessions) != 1 {
 		t.Fatalf("sessions = %#v, err = %v", sessions, err)
 	}
@@ -167,11 +168,11 @@ func TestListSessionsWithKeysetCursor(t *testing.T) {
 		}
 	}
 
-	first, err := store.ListSessions(ctx, 2, nil, "")
+	first, err := store.ListSessions(ctx, 2, nil, "", "")
 	if err != nil || len(first) != 2 || first[0].ID != "session-3" || first[1].ID != "session-2" {
 		t.Fatalf("first page = %#v, err = %v", first, err)
 	}
-	second, err := store.ListSessions(ctx, 2, &protocol.SessionCursor{CreatedAt: first[1].CreatedAt, ID: first[1].ID}, "")
+	second, err := store.ListSessions(ctx, 2, &protocol.SessionCursor{CreatedAt: first[1].CreatedAt, ID: first[1].ID}, "", "")
 	if err != nil || len(second) != 1 || second[0].ID != "session-1" {
 		t.Fatalf("second page = %#v, err = %v", second, err)
 	}
@@ -198,19 +199,59 @@ func TestListSessionsFiltersByStatus(t *testing.T) {
 		t.Fatalf("close session: %v", err)
 	}
 
-	activeOnly, err := store.ListSessions(ctx, 10, nil, protocol.SessionActive)
+	activeOnly, err := store.ListSessions(ctx, 10, nil, protocol.SessionActive, "")
 	if err != nil || len(activeOnly) != 1 || activeOnly[0].ID != active.ID {
 		t.Fatalf("active only = %#v, err = %v", activeOnly, err)
 	}
 
-	closedOnly, err := store.ListSessions(ctx, 10, nil, protocol.SessionClosed)
+	closedOnly, err := store.ListSessions(ctx, 10, nil, protocol.SessionClosed, "")
 	if err != nil || len(closedOnly) != 1 || closedOnly[0].ID != closed.ID {
 		t.Fatalf("closed only = %#v, err = %v", closedOnly, err)
 	}
 
-	all, err := store.ListSessions(ctx, 10, nil, "")
+	all, err := store.ListSessions(ctx, 10, nil, "", "")
 	if err != nil || len(all) != 2 {
 		t.Fatalf("all = %#v, err = %v", all, err)
+	}
+}
+
+func TestListSessionsFiltersRepositoryBeforePagination(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer store.Close()
+
+	createdAt := time.Date(2026, 8, 15, 1, 0, 0, 0, time.UTC)
+	items := []protocol.AgentSession{
+		{ID: "older", Workspace: "C:/repo"},
+		{ID: "newer", Workspace: "C:/repo"},
+		{ID: "different-repository", Workspace: "C:/repo-copy"},
+		{ID: "same-path-directory", Workspace: "C:/repo", WorkspaceKind: protocol.WorkspaceDirectory},
+		{ID: "different-directory", Workspace: "C:/directory", WorkspaceKind: protocol.WorkspaceDirectory},
+	}
+	for i, session := range items {
+		session.Agent = protocol.AgentCodex
+		session.Status = protocol.SessionActive
+		session.CreatedAt = createdAt.Add(time.Duration(i) * time.Minute)
+		if err := store.CreateSession(ctx, session); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	workspaces, err := store.ListSessionRepositories(ctx)
+	if err != nil || !slices.Equal(workspaces, []string{"C:/repo", "C:/repo-copy"}) {
+		t.Fatalf("workspaces=%v, err=%v", workspaces, err)
+	}
+	first, err := store.ListSessions(ctx, 1, nil, protocol.SessionActive, "C:/repo")
+	if err != nil || len(first) != 1 || first[0].ID != "newer" {
+		t.Fatalf("first repository page=%#v, err=%v", first, err)
+	}
+	cursor := &protocol.SessionCursor{CreatedAt: first[0].CreatedAt, ID: first[0].ID}
+	second, err := store.ListSessions(ctx, 1, cursor, protocol.SessionActive, "C:/repo")
+	if err != nil || len(second) != 1 || second[0].ID != "older" {
+		t.Fatalf("second repository page=%#v, err=%v", second, err)
 	}
 }
 
@@ -238,7 +279,7 @@ func TestListSessionsIncludesFirstPrompt(t *testing.T) {
 		t.Fatalf("create second run: %v", err)
 	}
 
-	sessions, err := store.ListSessions(ctx, 10, nil, "")
+	sessions, err := store.ListSessions(ctx, 10, nil, "", "")
 	if err != nil {
 		t.Fatalf("list sessions: %v", err)
 	}
@@ -296,7 +337,7 @@ func TestListSessionsIncludesActiveRunStatus(t *testing.T) {
 		}
 	}
 
-	sessions, err := store.ListSessions(ctx, 10, nil, "")
+	sessions, err := store.ListSessions(ctx, 10, nil, "", "")
 	if err != nil {
 		t.Fatalf("list sessions: %v", err)
 	}

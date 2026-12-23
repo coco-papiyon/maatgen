@@ -275,7 +275,7 @@ func (s *Store) GetSession(ctx context.Context, id string) (protocol.AgentSessio
 	return scanSessionRow(row, nil, &activeRunStatus)
 }
 
-func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.SessionCursor, status protocol.SessionStatus) ([]protocol.AgentSession, error) {
+func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.SessionCursor, status protocol.SessionStatus, workspace string) ([]protocol.AgentSession, error) {
 	if limit <= 0 || limit > 501 {
 		limit = 100
 	}
@@ -294,6 +294,10 @@ func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.Se
 	if status != "" {
 		conditions = append(conditions, "status = ?")
 		args = append(args, status)
+	}
+	if workspace != "" {
+		conditions = append(conditions, "workspace = ? AND workspace_kind = 'git_repository'")
+		args = append(args, workspace)
 	}
 	if before != nil {
 		conditions = append(conditions, `(julianday(created_at) < julianday(?)
@@ -325,6 +329,26 @@ func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.Se
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
 	return sessions, nil
+}
+
+func (s *Store) ListSessionRepositories(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT workspace FROM sessions
+		WHERE workspace_kind = 'git_repository'
+		ORDER BY workspace`)
+	if err != nil {
+		return nil, fmt.Errorf("list session repositories: %w", err)
+	}
+	defer rows.Close()
+	workspaces := []string{}
+	for rows.Next() {
+		var workspace string
+		if err := rows.Scan(&workspace); err != nil {
+			return nil, err
+		}
+		workspaces = append(workspaces, workspace)
+	}
+	return workspaces, rows.Err()
 }
 
 func (s *Store) UpdateSessionThreadID(ctx context.Context, id, threadID string) error {

@@ -36,6 +36,7 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
       <div class="top-panels">
         <details class="session-history">
           <summary><span>SESSION HISTORY</span><span class="panel-chevron" aria-hidden="true">⌄</span></summary>
+          <select id="session-repository" class="session-repository" aria-label="Session repository"><option value="">All</option></select>
           <div id="session-history-list" class="session-history-list"></div>
         </details>
         <details class="usage-result">
@@ -131,6 +132,8 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
       const sessionSection = document.querySelector('.session-card');
       const emptyState = document.getElementById('empty-state');
       const historyList = document.getElementById('session-history-list');
+      const repositorySelect = document.getElementById('session-repository');
+      const allRepositoriesOption = repositorySelect.options[0];
       const sessionStatus = document.getElementById('session-status');
       const providerUsageElement = document.getElementById('provider-usage');
       const providerUsageModal = document.getElementById('provider-usage-modal');
@@ -314,13 +317,19 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
         });
         scrollEventListToLatest();
       };
-      const renderSessionHistory = (sessions, selectedId) => {
+      let historySessions = [];
+      let historySelectedId;
+      const renderSessionHistory = () => {
         historyList.replaceChildren();
+        const workspace = repositorySelect.value;
+        const sessions = workspace
+          ? historySessions.filter((session) => session.workspace === workspace && session.workspaceKind === 'git_repository')
+          : historySessions;
         sessions.forEach((session) => {
           const button = document.createElement('button');
           button.type = 'button';
-          button.className = 'history-item' + (session.id === selectedId ? ' selected' : '');
-          button.disabled = session.id === selectedId;
+          button.className = 'history-item' + (session.id === historySelectedId ? ' selected' : '');
+          button.disabled = session.id === historySelectedId;
           const title = document.createElement('strong');
           title.textContent = session.workspace.split(/[\\/]/).pop() || session.workspace;
           const runningMark = document.createElement('span');
@@ -347,6 +356,22 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
           historyList.append(button);
         });
       };
+      const updateSessionHistory = (sessions, selectedId) => {
+        historySessions = sessions;
+        historySelectedId = selectedId;
+        const selectedWorkspace = repositorySelect.value;
+        const workspaces = [...new Set(sessions.filter((session) => session.workspaceKind === 'git_repository').map((session) => session.workspace))].sort();
+        const options = workspaces.map((workspace) => {
+          const option = document.createElement('option');
+          option.value = workspace;
+          option.textContent = workspace;
+          return option;
+        });
+        repositorySelect.replaceChildren(allRepositoriesOption, ...options);
+        repositorySelect.value = workspaces.includes(selectedWorkspace) ? selectedWorkspace : '';
+        renderSessionHistory();
+      };
+      repositorySelect.addEventListener('change', renderSessionHistory);
       const renderChanges = (changeSet) => {
         changesList.replaceChildren();
         const files = changeSet?.files || [];
@@ -599,7 +624,7 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
           nameElement.textContent = workspace?.name ?? 'No workspace open';
           pathElement.textContent = workspace?.path ?? 'Open a folder to start a session.';
           statusElement.classList.toggle('connected', Boolean(workspace));
-          renderSessionHistory(event.data.sessions || [], event.data.session?.id);
+          updateSessionHistory(event.data.sessions || [], event.data.session?.id);
           emptyState.hidden = Boolean(event.data.session);
           sessionSection.hidden = !event.data.session;
           sessionStatus.textContent = event.data.approvals?.length

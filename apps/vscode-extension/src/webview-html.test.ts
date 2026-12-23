@@ -43,6 +43,7 @@ describe('renderWebviewHtml', () => {
     expect(html).toContain('followLatestEvent');
     expect(html).toContain('eventList.addEventListener(\'scroll\'');
     expect(html).toContain('session-history-list');
+    expect(html).toContain('<select id="session-repository" class="session-repository" aria-label="Session repository"><option value="">All</option></select>');
     expect(html).toContain("type: 'session.select'");
     expect(html).toContain('changes-list');
     expect(html).toContain("type: 'change.openDiff'");

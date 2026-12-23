@@ -180,7 +180,7 @@ func TestRecordInterruptedRunFailuresAppendsRunFailedEvent(t *testing.T) {
 	}
 
 	// The session's composer-blocking status is now gone from the DB too.
-	sessions, err := store.ListSessions(ctx, 10, nil, "")
+	sessions, err := store.ListSessions(ctx, 10, nil, "", "")
 	if err != nil {
 		t.Fatalf("list sessions: %v", err)
 	}
