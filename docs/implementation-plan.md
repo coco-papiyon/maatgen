@@ -304,6 +304,8 @@ packages/
 - `turn.completed`のUsage保存
 - `turn.failed`、終了コード、timeout処理
 - Process cancel
+  - Copilotの終了通知後にCLIが残る場合は、後続出力のための猶予を経てプロセスツリーを停止し、Runを終端状態にする。
+  - 共通Runnerは出力が閉じた後も停止要求とタイムアウトを監視する。WebとVS Codeの停止操作は共通のキャンセルAPIを使う。
 - JSONL parserのfixture test
 
 完了条件:
