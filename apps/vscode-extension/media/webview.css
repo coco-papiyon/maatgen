@@ -67,7 +67,10 @@ button { font: inherit; }
 .empty-state button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .session-card { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; gap: 9px; padding: 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
 .run-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }.run-options label { display: grid; min-width: 0; gap: 3px; color: var(--muted); font-size: 10px; }.run-options select { width: 100%; min-width: 0; padding: 4px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); }
-.session-card-header { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font: 10px var(--vscode-editor-font-family); }
+.session-card-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font: 10px var(--vscode-editor-font-family); }
+.session-card-heading { min-width: 0; }
+.session-card-heading h2 { margin: 3px 0 0; overflow: hidden; color: var(--vscode-foreground); font: 600 13px var(--vscode-font-family); text-overflow: ellipsis; white-space: nowrap; }
+#session-status { flex: 0 0 auto; }
 .session-card-header .eyebrow { margin: 0; }.event-list { flex: 1 1 auto; min-height: 80px; overflow: auto; }
 .approval-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--vscode-focusBorder); border-radius: 5px; background: var(--vscode-editorWidget-background); }
 .approval-card[hidden] { display: none; }

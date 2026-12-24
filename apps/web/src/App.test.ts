@@ -798,7 +798,7 @@ describe('App with MockAgentApi', () => {
     expect(JSON.parse(localStorage.getItem('maatgen.workspaceHistory') ?? '[]')).toEqual(['C:/repo/older', 'C:/repo/newer']);
   });
 
-  it("shows the session's first instruction in the sidebar, falling back to the workspace path until one is sent", async () => {
+  it("shows the first instruction in the chat header and sidebar, with a workspace fallback", async () => {
     const mounted = await mountApp();
     await mounted.wrapper.find('#workspace').setValue('C:/repo/new-project');
     await mounted.wrapper.find('form.new-session').trigger('submit');
@@ -806,10 +806,13 @@ describe('App with MockAgentApi', () => {
 
     const item = () => mounted.wrapper.findAll('.session-item').find((entry) => entry.text().includes('new-project'))!;
     expect(item().find('.session-title').text()).toBe('repo/new-project');
+    expect(mounted.wrapper.get('.conversation-header h1').text()).toBe('repo/new-project');
 
-    await mounted.wrapper.find('.composer textarea').setValue('最初の指示');
+    await mounted.wrapper.find('.composer textarea').setValue('最初の指示\n詳しい要件');
     await mounted.wrapper.find('.composer').trigger('submit');
     await flushPromises();
+    expect(mounted.wrapper.get('.conversation-header h1').text()).toBe('最初の指示');
+    expect(mounted.wrapper.get('.conversation-header .path').text()).toBe('C:/repo/new-project');
     // Force a session-list refetch (mirrors the periodic poll that normally
     // picks up the change) rather than asserting on timer internals.
     await mounted.wrapper.find('.session-filter select').setValue('all');

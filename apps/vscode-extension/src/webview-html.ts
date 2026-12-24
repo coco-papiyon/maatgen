@@ -76,7 +76,13 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
           <button id="refresh-button" type="button">Refresh workspace</button>
         </section>
         <section class="session-card" aria-live="polite" hidden>
-          <div class="session-card-header"><span class="eyebrow">SESSION</span><span id="session-status">Offline</span></div>
+          <div class="session-card-header">
+            <div class="session-card-heading">
+              <span class="eyebrow">SESSION</span>
+              <h2 id="session-title"></h2>
+            </div>
+            <span id="session-status">Offline</span>
+          </div>
           <div class="run-options">
             <label>Provider <select id="provider-select" aria-label="Provider"></select></label>
             <label>Model <select id="model-select" aria-label="Model"></select></label>
@@ -134,6 +140,7 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
       const historyList = document.getElementById('session-history-list');
       const repositorySelect = document.getElementById('session-repository');
       const allRepositoriesOption = repositorySelect.options[0];
+      const sessionHeading = document.getElementById('session-title');
       const sessionStatus = document.getElementById('session-status');
       const providerUsageElement = document.getElementById('provider-usage');
       const providerUsageModal = document.getElementById('provider-usage-modal');
@@ -319,6 +326,8 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
       };
       let historySessions = [];
       let historySelectedId;
+      const workspaceTitle = (workspace) => workspace.split(/[\\\\/]/).slice(-2).join('/');
+      const sessionTitle = (session) => session.firstPrompt?.trim().split(/\\r?\\n/, 1)[0]?.trimEnd() || workspaceTitle(session.workspace);
       const renderSessionHistory = () => {
         historyList.replaceChildren();
         const workspace = repositorySelect.value;
@@ -331,13 +340,16 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
           button.className = 'history-item' + (session.id === historySelectedId ? ' selected' : '');
           button.disabled = session.id === historySelectedId;
           const title = document.createElement('strong');
-          title.textContent = session.workspace.split(/[\\/]/).pop() || session.workspace;
+          title.textContent = sessionTitle(session);
+          title.title = title.textContent;
           const runningMark = document.createElement('span');
           runningMark.className = 'running-mark';
           runningMark.textContent = '実行中';
           runningMark.title = '実行中';
           const meta = document.createElement('span');
-          meta.textContent = session.agent + ' · ' + session.status + ' · ' + new Date(session.createdAt).toLocaleString();
+          const repository = workspaceTitle(session.workspace);
+          const workspaceLabel = title.textContent === repository ? '' : repository + ' · ';
+          meta.textContent = workspaceLabel + session.agent + ' · ' + session.status + ' · ' + new Date(session.createdAt).toLocaleString();
           button.append(title);
           if (session.activeRunStatus === 'waiting_for_approval') {
             const approvalMark = document.createElement('span');
@@ -627,6 +639,9 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
           updateSessionHistory(event.data.sessions || [], event.data.session?.id);
           emptyState.hidden = Boolean(event.data.session);
           sessionSection.hidden = !event.data.session;
+          const heading = event.data.session ? sessionTitle(event.data.session) : '';
+          sessionHeading.textContent = heading;
+          sessionHeading.title = heading;
           sessionStatus.textContent = event.data.approvals?.length
             ? 'Approval required'
             : (event.data.activeRunStatus === 'queued' ? 'Waiting for repository' : (event.data.activeRunId ? 'Running' : (event.data.session?.workspaceKind === 'directory' ? 'Ready · limited directory' : (event.data.session?.status ?? 'Offline'))));

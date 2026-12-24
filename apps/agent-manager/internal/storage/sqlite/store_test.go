@@ -255,7 +255,7 @@ func TestListSessionsFiltersRepositoryBeforePagination(t *testing.T) {
 	}
 }
 
-func TestListSessionsIncludesFirstPrompt(t *testing.T) {
+func TestSessionDetailAndListIncludeFirstPrompt(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(ctx, filepath.Join(t.TempDir(), "manager.db"))
 	if err != nil {
@@ -297,6 +297,14 @@ func TestListSessionsIncludesFirstPrompt(t *testing.T) {
 	}
 	if gotWithoutRuns == nil || gotWithoutRuns.FirstPrompt != nil {
 		t.Fatalf("session without runs first prompt = %#v", gotWithoutRuns)
+	}
+	detail, err := store.GetSession(ctx, withRuns.ID)
+	if err != nil || detail.FirstPrompt == nil || *detail.FirstPrompt != *gotWithRuns.FirstPrompt {
+		t.Fatalf("session detail first prompt = %#v, err = %v", detail.FirstPrompt, err)
+	}
+	detail, err = store.GetSession(ctx, withoutRuns.ID)
+	if err != nil || detail.FirstPrompt != nil {
+		t.Fatalf("session detail without runs first prompt = %#v, err = %v", detail.FirstPrompt, err)
 	}
 }
 
