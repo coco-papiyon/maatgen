@@ -86,6 +86,16 @@ describe('renderWebviewHtml', () => {
     expect(html).toContain("return 'APPROVAL DECIDED'");
   });
 
+  it('renders the selected session title in the chat header and shares it with history', () => {
+    const html = renderWebviewHtml({ cspSource: 'vscode-webview://unit-test', nonce: 'n', styleUri: 'style' });
+    expect(html).toContain('<h2 id="session-title"></h2>');
+    expect(html).toContain('session.firstPrompt?.trim()');
+    expect(html).toContain('|| workspaceTitle(session.workspace)');
+    expect(html).toContain('title.textContent = sessionTitle(session)');
+    expect(html).toContain("const heading = event.data.session ? sessionTitle(event.data.session) : ''");
+    expect(html).toContain('sessionHeading.textContent = heading');
+  });
+
   it('parses approval rules only for decisions that save a rule', () => {
     const html = renderWebviewHtml({ cspSource: 'vscode-webview://unit-test', nonce: 'n', styleUri: 'style' });
     expect(html).toContain("const requiresRule = ['allow_session', 'allow_permanent'].includes(decision)");

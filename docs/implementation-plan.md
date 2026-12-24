@@ -935,6 +935,7 @@ docs/decisions/
 - [x] Session作成フォームのProvider直下に一覧フィルタとは独立したHostname選択を表示し、作成先ProviderとWorkspaceデフォルト値だけを切り替え
 - [x] Session一覧の「全サーバ」をデフォルトONとし、明示的なOFF設定は保持
 - [x] Web版のSession画面とVS Code版のSession履歴はリポジトリ選択の初期値を「All」にする。Web版は`GET /api/v1/sessions/repositories`でサーバごとの候補を取得し、個別選択時は一覧APIの`workspace`条件でページ分割前に絞り込む。VS Code版は取得済みの履歴を同じWorkspace条件で絞り込む。
+- [x] Issue #66: WebとVS Codeのチャット上部にSessionタイトルを表示する。Session詳細と一覧が返す`firstPrompt`の先頭行を使い、初回Runの前はWorkspaceの短縮パスを表示する。
 - [x] ノード選択状態とSession画面のAPI base path／Session／Provider／Workspace切替を共通化
 - [x] Issue／PR／Job／GitHub監視設定を選択サーバーのAPI base pathへ追従させ、サーバー変更時に表示データを再取得
 - [x] Localは直接接続中の下位ノードとして固定し、Node Nameを別のupstream選択肢として表示

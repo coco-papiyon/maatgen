@@ -276,6 +276,8 @@ VS Code Extension HostはAgent ManagerのHTTP APIを利用し、WebviewへSessio
 
 Web版とVS Code版は同一Agent ManagerのSession／Run／Event／Usage／ChangeSet APIを共有する。VS Codeで作成したSessionは、同じManager URLとBearer tokenでWeb版を開くとSession履歴から選択して参照できる。VS Code側の履歴取得はAPIのcursorを辿って全ページを読み込む。
 
+Web版とVS Code版のチャット上部とSession履歴には、最初のRunのプロンプトの先頭行をSessionタイトルとして表示する。最初のRunの前はWorkspaceの短縮パスを表示する。Agent ManagerはSession詳細と一覧の両方に`firstPrompt`を含める。
+
 ---
 
 ## 8. Agent Manager

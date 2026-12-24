@@ -262,24 +262,7 @@ func (s *Store) CreateSession(ctx context.Context, session protocol.AgentSession
 	return nil
 }
 
-func (s *Store) GetSession(ctx context.Context, id string) (protocol.AgentSession, error) {
-	row := s.db.QueryRowContext(ctx, `
-		SELECT id, agent, workspace, workspace_kind, agent_thread_id, status, trigger_source,
-			github_monitor_event, github_rule_id, github_item_kind, github_item_number,
-			created_at, closed_at,
-			(SELECT status FROM runs WHERE runs.session_id = sessions.id
-				AND status IN ('queued', 'starting', 'running', 'waiting_for_approval')
-				ORDER BY julianday(runs.created_at) DESC, runs.id DESC LIMIT 1) AS active_run_status
-		FROM sessions WHERE id = ?`, id)
-	var activeRunStatus sql.NullString
-	return scanSessionRow(row, nil, &activeRunStatus)
-}
-
-func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.SessionCursor, status protocol.SessionStatus, workspace string) ([]protocol.AgentSession, error) {
-	if limit <= 0 || limit > 501 {
-		limit = 100
-	}
-	query := `
+const selectSessionWithRunDetails = `
 		SELECT id, agent, workspace, workspace_kind, agent_thread_id, status, trigger_source,
 			github_monitor_event, github_rule_id, github_item_kind, github_item_number,
 			created_at, closed_at,
@@ -289,6 +272,17 @@ func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.Se
 				AND status IN ('queued', 'starting', 'running', 'waiting_for_approval')
 				ORDER BY julianday(runs.created_at) DESC, runs.id DESC LIMIT 1) AS active_run_status
 		FROM sessions`
+
+func (s *Store) GetSession(ctx context.Context, id string) (protocol.AgentSession, error) {
+	row := s.db.QueryRowContext(ctx, selectSessionWithRunDetails+" WHERE id = ?", id)
+	return scanSession(row)
+}
+
+func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.SessionCursor, status protocol.SessionStatus, workspace string) ([]protocol.AgentSession, error) {
+	if limit <= 0 || limit > 501 {
+		limit = 100
+	}
+	query := selectSessionWithRunDetails
 	conditions := []string{}
 	args := []any{}
 	if status != "" {
@@ -318,8 +312,7 @@ func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.Se
 
 	var sessions []protocol.AgentSession
 	for rows.Next() {
-		var firstPrompt, activeRunStatus sql.NullString
-		session, err := scanSessionRow(rows, &firstPrompt, &activeRunStatus)
+		session, err := scanSession(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -519,17 +512,10 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// scanSession scans a session row that has no derived run columns.
 func scanSession(row scanner) (protocol.AgentSession, error) {
-	return scanSessionRow(row, nil, nil)
-}
-
-// scanSessionRow scans a session row, optionally including a trailing
-// first_prompt and active_run_status columns when their destinations are non-nil
-// (used by ListSessions).
-func scanSessionRow(row scanner, firstPrompt, activeRunStatus *sql.NullString) (protocol.AgentSession, error) {
 	var session protocol.AgentSession
 	var threadID, closedAt, triggerSource, itemKind sql.NullString
+	var firstPrompt, activeRunStatus sql.NullString
 	var createdAt string
 	dest := []any{
 		&session.ID,
@@ -545,12 +531,8 @@ func scanSessionRow(row scanner, firstPrompt, activeRunStatus *sql.NullString) (
 		&session.GitHubItemNumber,
 		&createdAt,
 		&closedAt,
-	}
-	if firstPrompt != nil {
-		dest = append(dest, firstPrompt)
-	}
-	if activeRunStatus != nil {
-		dest = append(dest, activeRunStatus)
+		&firstPrompt,
+		&activeRunStatus,
 	}
 	if err := row.Scan(dest...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -558,10 +540,10 @@ func scanSessionRow(row scanner, firstPrompt, activeRunStatus *sql.NullString) (
 		}
 		return protocol.AgentSession{}, fmt.Errorf("scan session: %w", err)
 	}
-	if firstPrompt != nil && firstPrompt.Valid {
+	if firstPrompt.Valid {
 		session.FirstPrompt = &firstPrompt.String
 	}
-	if activeRunStatus != nil && activeRunStatus.Valid {
+	if activeRunStatus.Valid {
 		status := protocol.RunStatus(activeRunStatus.String)
 		session.ActiveRunStatus = &status
 	}

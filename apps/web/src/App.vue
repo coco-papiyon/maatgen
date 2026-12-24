@@ -531,6 +531,10 @@ function shortPath(path: string): string {
   return parts.slice(-2).join('/');
 }
 
+function sessionTitle(session: AgentSession): string {
+  return session.firstPrompt?.trim().split(/\r?\n/, 1)[0]?.trimEnd() || shortPath(session.workspace);
+}
+
 function directoryName(path: string): string {
   const parts = path.replaceAll('\\', '/').split('/').filter(Boolean);
   return parts[parts.length - 1] ?? path;
@@ -1533,7 +1537,7 @@ watch([usageSummaryGranularity, usageSummaryProvider, usageSummaryModel], () => 
           @click="openSessionListItem(item)"
           :title="item.session.workspace"
         >
-          <span class="session-title">{{ item.session.firstPrompt ?? shortPath(item.session.workspace) }}</span>
+          <span class="session-title">{{ sessionTitle(item.session) }}</span>
           <span v-if="item.session.activeRunStatus === 'waiting_for_approval'" class="approval-mark" title="承認待ち">承認待ち</span>
           <span v-else-if="item.session.activeRunStatus === 'running'" class="running-mark" title="実行中">実行中</span>
           <span v-else-if="item.session.activeRunStatus === 'queued'" class="running-mark" title="待機中">待機中</span>
@@ -1551,9 +1555,9 @@ watch([usageSummaryGranularity, usageSummaryProvider, usageSummaryModel], () => 
 
     <main class="conversation">
       <div v-if="selected" class="conversation-header">
-        <div>
+        <div class="conversation-heading">
           <p class="eyebrow">{{ isDirectoryWorkspace ? 'LIMITED DIRECTORY SESSION' : 'DIRECT REPOSITORY SESSION' }}<template v-if="selectedNodeId !== 'local'"> · {{ selectedNode?.name ?? selectedNodeId }}</template></p>
-          <h1>{{ shortPath(selected.workspace) }}</h1>
+          <h1 :title="sessionTitle(selected)">{{ sessionTitle(selected) }}</h1>
           <p class="path" :title="selected.workspace">{{ selected.workspace }}</p>
         </div>
         <div class="session-actions">
