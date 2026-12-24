@@ -416,6 +416,8 @@ Manager起動時に[OpenAIモデル比較](https://developers.openai.com/api/doc
 
 `--backfill-costs`は未計算の全Usageを再処理する。保存モデルがない旧Codex Usageは現在の既定モデル（未指定時は設定リスト先頭）を用い、Copilot Usageはモデルの有無にかかわらず保存済みAI creditから計算する。Claude CodeのUsageはRun完了時点でコストが確定するため、backfillの対象にならない。
 
+Issue #64では、WebとVS CodeのProviderモデル設定で同じManager APIを使う。設定画面にはCLIを検出できなかったProviderも含め、Runの選択肢は利用可能なProviderから取得する。Codexの手動一覧と、一覧に残っている既定モデルをManagerの設定ファイルへ永続化する。
+
 ## 6. HTTP API
 
 ```text

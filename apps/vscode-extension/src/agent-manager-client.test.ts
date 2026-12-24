@@ -16,6 +16,23 @@ describe('AgentManagerClient session integration', () => {
     expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:3100/api/v1/providers', expect.any(Object));
   });
 
+  it('loads all configured providers and saves the ordered model list', async () => {
+    const provider = { id: 'copilot', label: 'GitHub Copilot', models: ['model-added', 'auto'], defaultModel: 'auto' };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ providers: [provider] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify(provider)));
+    vi.stubGlobal('fetch', fetch);
+    const client = new AgentManagerClient('http://127.0.0.1:3100');
+
+    await expect(client.listProviders(true)).resolves.toEqual([provider]);
+    await expect(client.setProviderModels('copilot', provider.models)).resolves.toEqual(provider);
+    expect(fetch).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:3100/api/v1/providers?includeUnavailable=true', expect.any(Object));
+    expect(fetch).toHaveBeenNthCalledWith(2, 'http://127.0.0.1:3100/api/v1/providers/copilot/models', expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ models: provider.models }),
+    }));
+  });
+
   it('reads every shared Manager session page used by the Web app', async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({

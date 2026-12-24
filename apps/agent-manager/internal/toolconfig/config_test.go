@@ -1,8 +1,10 @@
 package toolconfig
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/protocol"
@@ -60,6 +62,51 @@ func TestSaveDefaultModel(t *testing.T) {
 	loaded, _, err := Load(filepath.Join(dir, "agent-manager.exe"), DefaultRelativePath)
 	if err != nil || loaded.Providers[0].DefaultModel != "model-b" || len(loaded.Providers[0].Models) != 2 {
 		t.Fatalf("loaded = %#v, err = %v", loaded, err)
+	}
+}
+
+func TestSaveProviderModelsPersistsListAndKeepsReviewer(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, DefaultRelativePath)
+	config := Config{
+		Providers: []protocol.Provider{
+			{ID: protocol.AgentCodex, Label: "Codex", Models: []string{"old", "shared"}, DefaultModel: "old"},
+			{ID: protocol.AgentCopilot, Label: "Copilot", Models: []string{"auto"}, DefaultModel: "auto"},
+		},
+		CommandApproval: CommandApprovalConfig{Reviewer: ApprovalReviewerConfig{
+			ModelByProvider: map[string]string{"codex": "old"},
+		}},
+	}
+	updated, err := SaveProviderModels(path, &config, protocol.AgentCopilot, []string{" new ", "auto", "new"})
+	if err != nil || !slices.Equal(updated.Models, []string{"new", "auto"}) || updated.DefaultModel != "auto" || config.ManualCodexModels {
+		t.Fatalf("Copilot = %#v, manual Codex = %v, err = %v", updated, config.ManualCodexModels, err)
+	}
+	updated, err = SaveProviderModels(path, &config, protocol.AgentCodex, []string{"shared", "new"})
+	if err != nil || !slices.Equal(updated.Models, []string{"shared", "new"}) || updated.DefaultModel != "" {
+		t.Fatalf("Codex = %#v, err = %v", updated, err)
+	}
+	loaded, _, err := Load(filepath.Join(dir, "agent-manager.exe"), DefaultRelativePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.ManualCodexModels || loaded.CommandApproval.Reviewer.ModelByProvider["codex"] != "old" ||
+		!slices.Equal(loaded.Providers[0].Models, updated.Models) || loaded.Providers[0].DefaultModel != "" ||
+		!slices.Equal(loaded.Providers[1].Models, []string{"new", "auto"}) {
+		t.Fatalf("persisted config = %#v", loaded)
+	}
+}
+
+func TestSaveProviderModelsLeavesConfigIntactOnFailure(t *testing.T) {
+	path := t.TempDir()
+	config := Config{Providers: []protocol.Provider{{ID: protocol.AgentCodex, Label: "Codex", Models: []string{"old"}, DefaultModel: "old"}}}
+	if _, err := SaveProviderModels(path, &config, protocol.AgentCodex, []string{" "}); !errors.Is(err, ErrInvalidModels) {
+		t.Fatalf("blank model error = %v", err)
+	}
+	if _, err := SaveProviderModels(path, &config, protocol.AgentCodex, []string{"new"}); err == nil {
+		t.Fatal("writing over a directory should fail")
+	}
+	if config.ManualCodexModels || !slices.Equal(config.Providers[0].Models, []string{"old"}) || config.Providers[0].DefaultModel != "old" {
+		t.Fatalf("config was changed after a failed save: %#v", config)
 	}
 }
 

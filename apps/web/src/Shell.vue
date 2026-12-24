@@ -55,6 +55,7 @@ function onRemoteChange(event: Event) {
       <RouterLink :to="navigationTarget('github-pulls')" class="shell-nav-link" :class="{ active: isPullsArea }">PR</RouterLink>
       <RouterLink :to="navigationTarget('github-events')" class="shell-nav-link" :class="{ active: routeName() === 'github-events' }">Job</RouterLink>
       <RouterLink :to="navigationTarget('github-settings')" class="shell-nav-link" :class="{ active: routeName() === 'github-settings' }">設定</RouterLink>
+      <RouterLink :to="navigationTarget('model-settings')" class="shell-nav-link" :class="{ active: routeName() === 'model-settings' }">モデル</RouterLink>
       <RouterLink :to="navigationTarget('server-settings')" class="shell-nav-link" :class="{ active: routeName() === 'server-settings' }">サーバ</RouterLink>
       <select
         v-if="isSessionsArea"

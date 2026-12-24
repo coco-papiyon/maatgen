@@ -113,7 +113,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	catalogConfig := toolconfig.Config{Providers: slices.Clone(toolConfig.Providers)}
+	catalogConfig := toolconfig.Config{
+		Providers: slices.Clone(toolConfig.Providers), ManualCodexModels: toolConfig.ManualCodexModels,
+	}
 	codexAdapter := codex.New("codex")
 	claudeAdapter := claude.New("claude")
 	copilotAdapter := copilot.New("copilot")
@@ -442,6 +444,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	providersReady := make(chan struct{})
 	var providers []protocol.Provider
+	var availableProviders map[protocol.AgentName]bool
 	waitForProviders := func(requestCtx context.Context) error {
 		select {
 		case <-providersReady:
@@ -467,19 +470,53 @@ func run() error {
 			RunController:     runs,
 			ChangeReader:      store,
 			RestoreController: restores,
-			ListProviders: func(ctx context.Context) ([]protocol.Provider, error) {
+			ListProviders: func(ctx context.Context, includeUnavailable bool) ([]protocol.Provider, error) {
 				if err := waitForProviders(ctx); err != nil {
 					return nil, err
 				}
-				return providers, nil
+				modelConfigMu.Lock()
+				defer modelConfigMu.Unlock()
+				if includeUnavailable {
+					return slices.Clone(providers), nil
+				}
+				return filterAvailableProviders(providers, availableProviders), nil
 			},
-			ModelSetter: func(ctx context.Context, provider protocol.AgentName, model string) error {
+			ModelSetter: func(ctx context.Context, providerID protocol.AgentName, model string) error {
 				if err := waitForProviders(ctx); err != nil {
 					return err
 				}
 				modelConfigMu.Lock()
 				defer modelConfigMu.Unlock()
-				return toolconfig.SaveDefaultModel(resolvedConfigPath, &toolConfig, provider, model)
+				index := slices.IndexFunc(providers, func(provider protocol.Provider) bool { return provider.ID == providerID })
+				if index < 0 {
+					return toolconfig.ErrProviderNotFound
+				}
+				model = strings.TrimSpace(model)
+				if model != "" && !slices.Contains(providers[index].Models, model) {
+					return fmt.Errorf("%w: the model is outside the configured list", toolconfig.ErrInvalidModels)
+				}
+				if err := toolconfig.SaveDefaultModel(resolvedConfigPath, &toolConfig, providerID, model); err != nil {
+					return err
+				}
+				providers[index].DefaultModel = model
+				return nil
+			},
+			ProviderModelsSetter: func(ctx context.Context, providerID protocol.AgentName, models []string) (protocol.Provider, error) {
+				if err := waitForProviders(ctx); err != nil {
+					return protocol.Provider{}, err
+				}
+				modelConfigMu.Lock()
+				defer modelConfigMu.Unlock()
+				index := slices.IndexFunc(providers, func(provider protocol.Provider) bool { return provider.ID == providerID })
+				if index < 0 {
+					return protocol.Provider{}, toolconfig.ErrProviderNotFound
+				}
+				provider, err := toolconfig.SaveProviderModels(resolvedConfigPath, &toolConfig, providerID, models)
+				if err != nil {
+					return protocol.Provider{}, err
+				}
+				providers[index] = providerWithStoredPricing(ctx, store, provider)
+				return providers[index], nil
 			},
 			UsageReader:             store,
 			ProviderUsageReader:     providerUsage,
@@ -529,10 +566,8 @@ func run() error {
 		}()
 		catalog := discoverCodexModels(ctx, catalogConfig)
 		refreshModelPricing(ctx, store, catalog.Providers)
-		providers = filterAvailableProviders(catalog.Providers, <-availability)
-		modelConfigMu.Lock()
-		toolConfig.Providers = catalog.Providers
-		modelConfigMu.Unlock()
+		providers = catalog.Providers
+		availableProviders = <-availability
 	}()
 	defer func() {
 		stop()

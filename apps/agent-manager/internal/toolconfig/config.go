@@ -17,13 +17,19 @@ import (
 
 const DefaultRelativePath = "config/providers.json"
 
+var (
+	ErrProviderNotFound = errors.New("provider is not configured")
+	ErrInvalidModels    = errors.New("invalid provider models")
+)
+
 //go:embed default.json
 var defaultConfig []byte
 
 type Config struct {
-	Providers       []protocol.Provider   `json:"providers"`
-	CommandApproval CommandApprovalConfig `json:"commandApproval"`
-	GitHub          GitHubConfig          `json:"github"`
+	Providers         []protocol.Provider   `json:"providers"`
+	ManualCodexModels bool                  `json:"manualCodexModels,omitempty"`
+	CommandApproval   CommandApprovalConfig `json:"commandApproval"`
+	GitHub            GitHubConfig          `json:"github"`
 	// Upstreams are this node's own outbound relay connections
 	// (potentially several upper nodes at once), set from its "Server"
 	// settings screen and persisted here so they survive restarts without
@@ -170,29 +176,66 @@ func normalizeArgv(argv []string) []string {
 }
 
 func SaveDefaultModel(path string, config *Config, providerID protocol.AgentName, model string) error {
-	model = strings.TrimSpace(model)
-	for index := range config.Providers {
-		provider := &config.Providers[index]
-		if provider.ID != providerID {
-			continue
-		}
-		provider.DefaultModel = model
-		if model != "" && !contains(provider.Models, model) {
-			provider.Models = append(provider.Models, model)
-		}
-		data, err := json.MarshalIndent(config, "", "  ")
-		if err != nil {
-			return fmt.Errorf("encode tool config: %w", err)
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return fmt.Errorf("create tool config directory: %w", err)
-		}
-		if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
-			return fmt.Errorf("write tool config: %w", err)
-		}
-		return nil
+	index := slices.IndexFunc(config.Providers, func(provider protocol.Provider) bool { return provider.ID == providerID })
+	if index < 0 {
+		return ErrProviderNotFound
 	}
-	return fmt.Errorf("provider %q is not configured", providerID)
+	model = strings.TrimSpace(model)
+	provider := config.Providers[index]
+	provider.DefaultModel = model
+	if model != "" && !slices.Contains(provider.Models, model) {
+		provider.Models = append(slices.Clone(provider.Models), model)
+	}
+	return saveProvider(path, config, index, provider, config.ManualCodexModels)
+}
+
+func SaveProviderModels(path string, config *Config, providerID protocol.AgentName, models []string) (protocol.Provider, error) {
+	index := slices.IndexFunc(config.Providers, func(provider protocol.Provider) bool { return provider.ID == providerID })
+	if index < 0 {
+		return protocol.Provider{}, ErrProviderNotFound
+	}
+	normalized, err := normalizeModels(models)
+	if err != nil {
+		return protocol.Provider{}, err
+	}
+	provider := config.Providers[index]
+	provider.Models = normalized
+	if !slices.Contains(normalized, provider.DefaultModel) {
+		provider.DefaultModel = ""
+	}
+	if err := saveProvider(path, config, index, provider, config.ManualCodexModels || providerID == protocol.AgentCodex); err != nil {
+		return protocol.Provider{}, err
+	}
+	return provider, nil
+}
+
+func saveProvider(path string, config *Config, index int, provider protocol.Provider, manualCodexModels bool) error {
+	updated := *config
+	updated.Providers = slices.Clone(config.Providers)
+	updated.Providers[index] = provider
+	updated.ManualCodexModels = manualCodexModels
+	if err := writeConfigFile(path, &updated); err != nil {
+		return err
+	}
+	config.Providers = updated.Providers
+	config.ManualCodexModels = updated.ManualCodexModels
+	return nil
+}
+
+func normalizeModels(models []string) ([]string, error) {
+	normalized := make([]string, 0, len(models))
+	seen := make(map[string]struct{}, len(models))
+	for _, value := range models {
+		model := strings.TrimSpace(value)
+		if model == "" || strings.ContainsAny(model, "\r\n") {
+			return nil, fmt.Errorf("%w: each model must be a nonempty, single-line identifier", ErrInvalidModels)
+		}
+		if _, exists := seen[model]; !exists {
+			normalized = append(normalized, model)
+			seen[model] = struct{}{}
+		}
+	}
+	return normalized, nil
 }
 
 // SaveGitHubConfig persists the GitHub token and Enterprise host allowlist
@@ -203,15 +246,6 @@ func SaveGitHubConfig(path string, config *Config, token string, allowedEnterpri
 	config.GitHub.Token = strings.TrimSpace(token)
 	config.GitHub.AllowedEnterpriseHosts = normalizeHosts(allowedEnterpriseHosts)
 	return writeConfigFile(path, config)
-}
-
-func contains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
 }
 
 // DiscoverCodexModels asks recent Codex binaries for their account-aware model
@@ -258,6 +292,9 @@ func ApplyCodexModels(config Config, models []string) Config {
 	for index := range config.Providers {
 		if config.Providers[index].ID == protocol.AgentCodex {
 			config.Providers[index].Models = append([]string(nil), models...)
+			if !slices.Contains(models, config.Providers[index].DefaultModel) {
+				config.Providers[index].DefaultModel = ""
+			}
 		}
 	}
 	return config
@@ -387,21 +424,13 @@ func parse(data []byte) (Config, error) {
 			return Config{}, fmt.Errorf("provider %q is duplicated", provider.ID)
 		}
 		seen[provider.ID] = struct{}{}
-		models := make([]string, 0, len(provider.Models))
-		modelSeen := map[string]struct{}{}
-		for _, value := range provider.Models {
-			model := strings.TrimSpace(value)
-			if model == "" {
-				return Config{}, fmt.Errorf("provider %q contains an empty model", provider.ID)
-			}
-			if _, exists := modelSeen[model]; !exists {
-				models = append(models, model)
-				modelSeen[model] = struct{}{}
-			}
+		models, err := normalizeModels(provider.Models)
+		if err != nil {
+			return Config{}, fmt.Errorf("provider %q: %w", provider.ID, err)
 		}
 		provider.Models = models
 		provider.DefaultModel = strings.TrimSpace(provider.DefaultModel)
-		if provider.DefaultModel != "" && !contains(provider.Models, provider.DefaultModel) {
+		if provider.DefaultModel != "" && !slices.Contains(provider.Models, provider.DefaultModel) {
 			return Config{}, fmt.Errorf("provider %q default model is not configured", provider.ID)
 		}
 	}
@@ -449,13 +478,8 @@ func parse(data []byte) (Config, error) {
 	config.GitHub.AllowedEnterpriseHosts = normalizeHosts(config.GitHub.AllowedEnterpriseHosts)
 	for providerID, model := range approval.Reviewer.ModelByProvider {
 		model = strings.TrimSpace(model)
-		found := false
-		for _, provider := range config.Providers {
-			if string(provider.ID) == providerID && contains(provider.Models, model) {
-				found = true
-				break
-			}
-		}
+		// The approval reviewer can use a model outside the Run picker.
+		_, found := seen[protocol.AgentName(providerID)]
 		if model == "" || !found {
 			return Config{}, fmt.Errorf("commandApproval reviewer model %q is not configured for provider %q", model, providerID)
 		}

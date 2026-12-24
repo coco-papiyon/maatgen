@@ -45,6 +45,11 @@ const routes: RouteRecordRaw[] = [
     name: 'server-settings',
     component: () => import('./views/ServerSettingsView.vue'),
   },
+  {
+    path: '/models',
+    name: 'model-settings',
+    component: () => import('./views/ModelSettingsView.vue'),
+  },
 ];
 
 export function createAppRouter() {
