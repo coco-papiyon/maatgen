@@ -354,7 +354,7 @@ Web版とVS Code版のSession履歴では、実行前の`command_approval_reques
 
 GitHub Copilot CLIはprogrammatic modeを使用し、対象Repositoryをcwdとして次の引数で実行する。
 
-Manager起動時にはCopilot CLIの使用可否を確認せず、CopilotをProvider一覧に表示する。Run開始時にAdapterがCLIを確認し、実行できない場合はRunのエラーとして返す。
+ManagerはWeb UIとヘルスチェックの配信を先に開始し、Codex／Claude Codeの使用可否の確認、Codexモデル一覧の取得、料金更新をバックグラウンドで行う。Provider一覧の取得は初期化の完了を待ち、使用可否の確認に失敗したProviderを一覧から除外する。CopilotはProvider一覧に表示し、Run開始時にAdapterがCLIを確認する。実行できない場合はRunのエラーとして返す。
 
 ```text
 copilot -C <repository> --prompt <message> --output-format json \
@@ -1085,6 +1085,8 @@ src/auth.test.ts
 
 ### サーバ選択
 
+Web版ではSession画面を開いたとき、右上のリポジトリ選択は「All」から始める。「All」ではサーバとSession状態の条件に一致する全リポジトリ・通常DirectoryのSessionを表示する。個別選択では、接続先とリポジトリのWorkspaceパスが一致するSessionだけを一覧に表示する。候補にはGitHub監視未登録のリポジトリも含める。VS Code版もSession履歴で「All」とリポジトリ別表示を切り替えられる。
+
 Web版のサーバ選択プルダウンは共通ナビゲーション右上のリポジトリ選択プルダウン直後に配置し、Session以外の画面でも常時表示する。右上で選択したノードIDはSession一覧のフィルタ条件として共通状態に保持し、Session画面は変更を検知してAPI base path、Session一覧、Providerを選択先へ切り替える。Session作成フォームにはProviderの直下に独立したHostnameプルダウンを表示し、新規Sessionの作成先、作成先で利用可能なProvider、およびWorkspaceのデフォルト値だけを切り替える。Hostnameを変更しても表示中のSession一覧と右上のサーバ選択は変更しない。「全サーバ」は保存設定がない場合にデフォルトで有効とし、有効な間は右上の選択にかかわらず接続可能な全サーバのSessionを一覧表示する。ユーザーが無効にした設定は次回表示にも保持する。Issue／PRの一覧・詳細、Job、GitHub監視設定も右上の選択変更を検知し、選択先サーバーのリポジトリ、ルール、イベント、Providerを再取得する。画面遷移とJob／Issue／PRからSessionへのリンクは`node` queryを保持し、再読み込み後も同じサーバーを選択する。
 
 `Local`はブラウザが直接開いているAgent Manager（下位ノード）を常に表し、名称や接続先を変更しない。サーバ設定画面で追加した上位ノードはそれぞれ`upstream:{id}`選択肢として追加される（ADR-009 Decision 3.2、複数の上位ノードを同時設定可能）。いずれかを選択すると、対応する上位ノードとの既存のWebSocket／yamux接続を双方向に使い、下位ノードの`/api/upstreams/{id}/*`から上位サーバの通常API／WebSocketへ透過的に転送する。Node Nameと同名の過去のpending表示は重複表示しない。
@@ -1569,3 +1571,9 @@ Webの監視ルール一覧の「コピー」は、元ルールの全設定を�
 
 ### Issue #53: セッション一覧の承認待ち表示
 Web と VS Code のセッション一覧は activeRunStatus が waiting_for_approval のとき「承認待ち」バッジを表示する。実行中・キュー待機とは異なる色で示し、Web の未読表示とは独立して併記する。既存の一覧更新で承認・拒否・キャンセル後の状態へ追従する。追加の API や永続化フィールドは不要。
+
+承認解析では、括弧・波括弧が対応する条件式やsubshellを未解決のsegmentとして保持し、隣接する静的コマンドの解析結果を残す。未解決segmentを含むコマンド全体は自動許可しない。
+
+PowerShellの通常変数への引用された固定文字列の代入（例: `$old='C:/release'`）も単一argvとして正規化し、Session・永続許可の保存と再利用に対応する。変数参照・補間・式を伴う代入は引き続き未解決とする。
+
+Web版のGitHub監視ルール一覧は、表示リポジトリ名→ルール名の昇順で表に表示する。条件列には保存済みfiltersを`key=value`のカンマ区切りで表示し、配列は各値を列挙、Projectはドット区切りのキー、falseも明示する。モデル未指定は「デフォルト」、条件なしは「なし」と表示する。狭い画面では表を横スクロールできる。VS Code版には監視ルール設定画面は設けていない。

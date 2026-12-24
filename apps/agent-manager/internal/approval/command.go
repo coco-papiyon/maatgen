@@ -35,7 +35,7 @@ func parseCommand(command string, depth int) ([]protocol.CommandSegment, error) 
 			parseErr = ErrDynamicCommand
 			continue
 		}
-		if assignment := staticEnvironmentAssignment(part); assignment != "" {
+		if assignment := staticVariableAssignment(part); assignment != "" {
 			segments = append(segments, protocol.CommandSegment{Index: len(segments), Command: strings.TrimSpace(part), Argv: []string{assignment}})
 			continue
 		}
@@ -294,12 +294,12 @@ func dynamicExecutable(executable string) bool {
 	return value == "eval" || value == "invoke-expression" || strings.HasPrefix(value, "$")
 }
 
-var environmentAssignment = regexp.MustCompile(`(?i)^\$env:([a-z_][a-z0-9_]*)\s*=\s*(.*)$`)
+var variableAssignment = regexp.MustCompile(`(?i)^(\$(?:env:)?[a-z_][a-z0-9_]*)\s*=\s*(.*)$`)
 
 // Only literal values are eligible for remembered approval. Expressions and
 // interpolation remain unresolved, even when enclosed in double quotes.
-func staticEnvironmentAssignment(command string) string {
-	parts := environmentAssignment.FindStringSubmatch(strings.TrimSpace(command))
+func staticVariableAssignment(command string) string {
+	parts := variableAssignment.FindStringSubmatch(strings.TrimSpace(command))
 	if parts == nil {
 		return ""
 	}
@@ -318,7 +318,11 @@ func staticEnvironmentAssignment(command string) string {
 			return ""
 		}
 	}
-	return "$env:" + strings.ToUpper(parts[1]) + "=" + value
+	name := parts[1]
+	if strings.HasPrefix(strings.ToLower(name), "$env:") {
+		name = "$env:" + strings.ToUpper(name[len("$env:"):])
+	}
+	return name + "=" + value
 }
 
 // SegmentAllowed reports whether segment individually matches one of rules.

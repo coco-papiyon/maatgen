@@ -126,7 +126,7 @@ func registerAggregateSessionRoute(mux *http.ServeMux, sessions SessionReader, r
 			go func(i int, target aggregateTarget) {
 				defer wg.Done()
 				if target.proxy == nil {
-					items, err := sessions.ListSessions(r.Context(), limit, nil, status)
+					items, err := sessions.ListSessions(r.Context(), limit, nil, status, "")
 					outcomes[i] = outcome{target: target, sessions: items, err: err}
 					return
 				}

@@ -733,7 +733,7 @@ CIでは実Codexを起動せず、fake CLIでJSONL、遅延、invalid JSON、異
 | D-65 | Claude Code Usageとコストの記録 | CLIが報告するtoken数とUSDコストをそのまま保存する | `result.usage`から`inputTokens`（`input_tokens`＋cache write＋cache read）、`cachedInputTokens`（cache read）、`outputTokens`を保存し、`result.total_cost_usd`をコストとする。`claude` providerの料金表取得と再計算は行わない | Claude Adapter | 検討済み |
 | D-57 | Copilot CLIの出力・認証方式 | programmatic JSONLとCLI管理のログイン情報を使用 | `--output-format json`を正規化し、認証情報は保存せずCLIのログイン状態を利用する。Session IDは`agentThreadId`へ保存して`--resume`する | Copilot Adapter | 検討済み |
 | D-64 | Copilot Usageの記録単位 | 実動作モデルとAI credits | `assistant.usage.model`を保存し、`copilotUsage.totalNanoAiu / 1_000_000_000`をRun内で加算する。Copilotのtoken数とモデル倍率`cost`は共通Usageへ保存しない | Copilot Adapter | 検討済み |
-| D-67 | 未インストールProviderのUI表示 | 起動時にCodex／Claude Codeの`--version`実行可否を確認し、失敗したProviderは`/api/v1/providers`から除外する。Copilotは起動時チェックなしで表示する | `agent.AvailableProviders`がCodex／Claude CodeのCheckを並行実行（5秒上限）する。CopilotのCLI確認はRun開始時にAdapterが行う。設定ファイル（`providers.json`）自体は変更しない | Provider選択UI | 検討済み |
+| D-67 | 未インストールProviderのUI表示 | Webとヘルスチェックの応答を開始し、CLI検出、Codexモデル取得、料金更新をバックグラウンドで行う。`/api/v1/providers`は初期化を待って利用可能なProviderを返す | `agent.AvailableProviders`がCodex／Claude CodeのCheckを並行実行（5秒上限）する。Copilotは一覧に表示し、Run開始時にAdapterが確認する。検出結果による絞り込みは設定ファイルに保存しない | Provider選択UI | 検討済み |
 | D-68 | 上位サーバの接続失敗 | 共通設定の再試行間隔（既定5分）と失敗上限（既定3回）で自動再試行を停止し、手動再接続またはManager再起動で再開する | `upstreamRetry`を設定ファイルへ保存し、`GET/PUT /api/v1/upstream-retry-settings`から変更する。`UpstreamStatus`へ`stopped`と失敗回数を追加し、停止中は上位サーバ選択肢に含めない。設定画面の`POST /api/v1/upstreams/{id}/reconnect`で試行を再開する | サーバ設定・Relay | 検討済み |
 | D-66 | Session作成時のコード数計測 | cloc（`--vcs=git`）をSession作成時に一度だけ実行し結果を保存する | `cloc --vcs=git --json <workspace>`をSession作成のCreateSession内で同期実行し、`session_source_stats`テーブルへ言語別・合計行を保存する。Runごとの再計測は行わない。計測失敗（cloc未導入含む）はSession作成を失敗させず、コード数を未計測のまま扱う。UIはWeb版限定でUsage／Changesと並ぶ「コード数」Tabに表示する | Session作成／Web UI | 検討済み |
 | D-58 | GitHub Issue／PR連携方式 | — | — | GitHub連携 | 未 |
@@ -930,6 +930,7 @@ docs/decisions/
 - [x] サーバ選択プルダウンをWeb共通ナビゲーションに移し、リポジトリ選択の右側で全画面に常時表示
 - [x] Session作成フォームのProvider直下に一覧フィルタとは独立したHostname選択を表示し、作成先ProviderとWorkspaceデフォルト値だけを切り替え
 - [x] Session一覧の「全サーバ」をデフォルトONとし、明示的なOFF設定は保持
+- [x] Web版のSession画面とVS Code版のSession履歴はリポジトリ選択の初期値を「All」にする。Web版は`GET /api/v1/sessions/repositories`でサーバごとの候補を取得し、個別選択時は一覧APIの`workspace`条件でページ分割前に絞り込む。VS Code版は取得済みの履歴を同じWorkspace条件で絞り込む。
 - [x] ノード選択状態とSession画面のAPI base path／Session／Provider／Workspace切替を共通化
 - [x] Issue／PR／Job／GitHub監視設定を選択サーバーのAPI base pathへ追従させ、サーバー変更時に表示データを再取得
 - [x] Localは直接接続中の下位ノードとして固定し、Node Nameを別のupstream選択肢として表示
@@ -953,3 +954,7 @@ docs/decisions/
 - Web/VS Code のセッション一覧に既存の waiting_for_approval 状態に対応する「承認待ち」表示を追加。
 - Web の未読併記、承認待ちから実行中・終了への更新、および VS Code の表示をテストで確認。
 - Manager の状態取得・承認処理、Protocol、SQLite スキーマは既存実装を利用。
+
+- 承認解析: POSIX形式で引用されたPowerShellラッパー内の条件式が隣接コマンドを隠さないよう、未対応の括弧構文をsegment単位で保持する回帰テストを追加。
+- 通常のPowerShell変数への静的文字列代入を正規化し、Session・永続許可の照合エラーを修正。提示された`$old`のパス代入の保存・再利用と動的代入の拒否を回帰テストする。
+- Webの監視ルール一覧をリポジトリ→ルール名の昇順の表に変更。既存の操作・設定表示に条件とモデルを追加し、全保存済み条件のカンマ区切り表示と編集・コピー操作をテストする。VS Codeには対応する設定画面がないため、型チェック・既存テストで確認する。

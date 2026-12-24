@@ -61,7 +61,9 @@ func TestRuntimeConfig(t *testing.T) {
 
 func TestProviderCatalog(t *testing.T) {
 	config := testConfig()
-	config.Providers = []protocol.Provider{{ID: protocol.AgentCodex, Label: "Codex", Models: []string{"model-a"}}}
+	config.ListProviders = func(context.Context) ([]protocol.Provider, error) {
+		return []protocol.Provider{{ID: protocol.AgentCodex, Label: "Codex", Models: []string{"model-a"}}}, nil
+	}
 	recorder := httptest.NewRecorder()
 	New(config, nil, nil).Handler().ServeHTTP(recorder, apiRequest(http.MethodGet, "/api/v1/providers"))
 	if recorder.Code != http.StatusOK {
@@ -73,6 +75,63 @@ func TestProviderCatalog(t *testing.T) {
 	}
 	if len(response.Providers) != 1 || response.Providers[0].ID != protocol.AgentCodex || response.Providers[0].Models[0] != "model-a" {
 		t.Fatalf("response = %#v", response)
+	}
+}
+
+func TestWebAndHealthRespondWhileProviderCatalogLoads(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	ready := make(chan struct{})
+	config := testConfig()
+	config.StaticFS = fstest.MapFS{"index.html": {Data: []byte("<html>Maatgen</html>")}}
+	config.ListProviders = func(ctx context.Context) ([]protocol.Provider, error) {
+		close(started)
+		select {
+		case <-ready:
+			return []protocol.Provider{{ID: protocol.AgentCopilot, Label: "Copilot"}}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	handler := New(config, nil, nil).Handler()
+	providers := httptest.NewRecorder()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		handler.ServeHTTP(providers, apiRequest(http.MethodGet, "/api/v1/providers").WithContext(ctx))
+	}()
+
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("provider catalog request did not reach the loader")
+	}
+	for _, path := range []string{"/", "/api/v1/health"} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, apiRequest(http.MethodGet, path).WithContext(ctx))
+		if recorder.Code != http.StatusOK {
+			t.Errorf("%s returned %d, want %d", path, recorder.Code, http.StatusOK)
+		}
+	}
+	select {
+	case <-finished:
+		t.Fatal("provider catalog responded before it was ready")
+	default:
+	}
+
+	close(ready)
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("provider catalog request did not finish")
+	}
+	var response protocol.ProviderListResponse
+	if err := json.NewDecoder(providers.Body).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if providers.Code != http.StatusOK || len(response.Providers) != 1 || response.Providers[0].ID != protocol.AgentCopilot {
+		t.Fatalf("provider catalog status = %d, response = %#v", providers.Code, response)
 	}
 }
 
@@ -236,6 +295,27 @@ func TestSessionListStatusFilter(t *testing.T) {
 	handler.ServeHTTP(invalidRecorder, apiRequest(http.MethodGet, "/api/v1/sessions?status=bogus"))
 	if invalidRecorder.Code != http.StatusBadRequest {
 		t.Fatalf("invalid status = %d", invalidRecorder.Code)
+	}
+}
+
+func TestSessionRepositoryRoutes(t *testing.T) {
+	const workspace = "C:/demo/my repo & tools"
+	reader := &fakeSessionReader{workspaces: []string{workspace}}
+	handler := New(testConfig(), reader, nil).Handler()
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, apiRequest(http.MethodGet, "/api/v1/sessions?limit=2&status=active&workspace=C%3A%2Fdemo%2Fmy+repo+%26+tools"))
+	if recorder.Code != http.StatusOK || reader.workspace != workspace || reader.limit != 3 || reader.status != protocol.SessionActive {
+		t.Fatalf("session list status=%d workspace=%q limit=%d filter=%q", recorder.Code, reader.workspace, reader.limit, reader.status)
+	}
+
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, apiRequest(http.MethodGet, "/api/v1/sessions/repositories"))
+	var response struct{ Workspaces []string }
+	if err := json.NewDecoder(recorder.Body).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if recorder.Code != http.StatusOK || len(response.Workspaces) != 1 || response.Workspaces[0] != workspace {
+		t.Fatalf("repository list status=%d response=%#v", recorder.Code, response)
 	}
 }
 
@@ -785,18 +865,25 @@ func jsonRequest(method, target, body string) *http.Request {
 
 type fakeSessionReader struct {
 	sessions    []protocol.AgentSession
+	workspaces  []string
 	err         error
 	limit       int
 	cursor      *protocol.SessionCursor
 	status      protocol.SessionStatus
+	workspace   string
 	requestedID string
 }
 
-func (f *fakeSessionReader) ListSessions(_ context.Context, limit int, cursor *protocol.SessionCursor, status protocol.SessionStatus) ([]protocol.AgentSession, error) {
+func (f *fakeSessionReader) ListSessions(_ context.Context, limit int, cursor *protocol.SessionCursor, status protocol.SessionStatus, workspace string) ([]protocol.AgentSession, error) {
 	f.limit = limit
 	f.cursor = cursor
 	f.status = status
+	f.workspace = workspace
 	return f.sessions, f.err
+}
+
+func (f *fakeSessionReader) ListSessionRepositories(context.Context) ([]string, error) {
+	return f.workspaces, f.err
 }
 
 func (f *fakeSessionReader) GetSession(_ context.Context, id string) (protocol.AgentSession, error) {

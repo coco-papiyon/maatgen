@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import Shell from './Shell.vue';
 import { createAppRouter } from './router';
@@ -15,7 +15,7 @@ afterEach(() => {
   wrapper = undefined;
   githubWorkspace.value = '';
   selectedRepository.value = '';
-  for (const key of ['maatgen.showSystemMessages', 'maatgen.provider', 'maatgen.sidePanel', 'maatgen.sessionStatusFilter']) {
+  for (const key of ['maatgen.showSystemMessages', 'maatgen.provider', 'maatgen.sidePanel', 'maatgen.sessionStatusFilter', 'maatgen.showAllServers']) {
     localStorage.removeItem(key);
   }
 });
@@ -37,6 +37,61 @@ describe('Shell', () => {
     const { wrapper } = await mountShell('/');
     expect(wrapper.find('.app-shell').exists()).toBe(true);
     expect(wrapper.find('a.shell-nav-link.active').text()).toBe('Session');
+  });
+
+  it('starts at All and filters sessions by repository and server independently of GitHub monitoring', async () => {
+    const api = new MockAgentApi();
+    const workspace = 'C:/demo/unmonitored & repo';
+    const local = await api.createSession({ agent: 'codex', workspace });
+    const other = await api.createSession({ agent: 'codex', workspace: 'C:/demo/other' });
+    const remote = { ...local, id: 'remote', nodeId: 'remote-node', nodeName: 'Remote', firstPrompt: 'Remote session' };
+    api.setAggregateSessions([
+      { ...local, nodeId: 'local', nodeName: 'Local', firstPrompt: 'Local session' },
+      { ...other, nodeId: 'local', nodeName: 'Local', firstPrompt: 'Other session' },
+      remote,
+    ]);
+    const listNodes = api.listNodes.bind(api);
+    vi.spyOn(api, 'listNodes').mockImplementation(async () => [
+      ...await listNodes(),
+      { id: 'remote-node', name: 'Remote', status: 'connected', createdAt: '' },
+    ]);
+    const { wrapper, router } = await mountShell('/', api);
+    const repository = wrapper.get<HTMLSelectElement>('select.shell-repository');
+    const sessions = () => wrapper.findAll('.session-item');
+    expect(repository.element.selectedOptions[0]?.text).toBe('All');
+    expect(sessions()).toHaveLength(3);
+
+    const remoteOption = Array.from(repository.element.options).find((option) => option.text === `${workspace} · Remote`)!;
+    await repository.setValue(remoteOption.value);
+    await flushPromises();
+    expect(sessions().map((item) => item.find('.session-title').text())).toEqual(['Remote session']);
+
+    await repository.setValue('');
+    await flushPromises();
+    expect(sessions()).toHaveLength(3);
+
+    await repository.setValue(remoteOption.value);
+    await router.push({ name: 'github-issues' });
+    await router.push({ name: 'sessions' });
+    await flushPromises();
+    expect(wrapper.get<HTMLSelectElement>('select.shell-repository').element.selectedOptions[0]?.text).toBe('All');
+  });
+
+  it('finds repository sessions beyond the first unfiltered page', async () => {
+    localStorage.setItem('maatgen.showAllServers', '0');
+    const api = new MockAgentApi();
+    for (let index = 0; index < 25; index++) {
+      await api.createSession({ agent: 'codex', workspace: 'C:/demo/other' });
+    }
+    const workspace = 'C:/demo/outside-first-page';
+    await api.createSession({ agent: 'codex', workspace });
+    const { wrapper } = await mountShell('/', api);
+    const repository = wrapper.get<HTMLSelectElement>('select.shell-repository');
+    const options = Array.from(repository.element.options);
+    expect(wrapper.findAll('.session-item').every((item) => item.attributes('title') !== workspace)).toBe(true);
+    await repository.setValue(options.find((option) => option.text === workspace)!.value);
+    await flushPromises();
+    expect(wrapper.findAll('.session-item').map((item) => item.attributes('title'))).toEqual([workspace]);
   });
 
   it('navigates to the GitHub Job view and highlights it', async () => {
