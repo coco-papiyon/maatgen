@@ -52,6 +52,7 @@ interface AgentSession {
   status: 'active' | 'closed';
   activeRunStatus?: 'queued' | 'starting' | 'running' | 'waiting_for_approval';
   createdAt: string;
+  updatedAt?: string;
   closedAt?: string;
 }
 
@@ -708,7 +709,7 @@ CIでは実Codexを起動せず、fake CLIでJSONL、遅延、invalid JSON、異
 | D-36 | JSONLの不正行の表示方法 | Error Eventへ変換して後続行の処理を継続 | `invalid_codex_jsonl` Error Eventへ変換し、元行は有効なJSON wrapperに格納して後続行を継続 | Codex Adapter実装時 | 検討済み |
 | D-37 | stderrのUI表示レベル | stderrは診断用Raw Eventとしてマスク後に保存し、通常UIには直接表示しない。Run失敗時は共通のError／Run Failed Eventを表示する | stderrはマスク済みRaw Eventとして保存する。stderr単独ではUI Eventにせず、終了結果に基づくRun Failed EventをUIへ表示する | Codex Adapter実装時 | 検討済み |
 | D-38 | Usageが累積値の場合の集計方法 | `turn.completed`の値をRunの最終値として保存 | `turn.completed.usage`をRun単位の最終値として上書き保存し、Event間では加算しない | Usage fixture確認時 | 検討済み |
-| D-39 | Session履歴のpagination | `createdAt`とSession IDによるkeyset paginationを使い、cursorはopaqueな文字列として扱う | `createdAt`とSession IDによるkeyset pagination。HTTPは`nextCursor`を返し、Web UIは25件ずつLoad moreで追加する | Phase 2またはPhase 6 | 検討済み |
+| D-39 | Session履歴のpagination | `updatedAt`とSession IDによるkeyset paginationを使い、cursorはopaqueな文字列として扱う | HTTPは`nextCursor`を返す。Webは25件ずつ追加し、更新時に表示中の範囲を先頭から再取得する | Phase 2またはPhase 6 | 検討済み |
 | D-40 | APIエラーコードの詳細一覧 | — | — | API統合テスト前 | 未 |
 | D-41 | WebSocket再接続backoff | 0.5秒開始、最大10秒の指数backoff。再接続ごとに短命ticketを再取得し、最後のsequenceから再開する | 0.5秒開始、最大10秒の指数backoff。再接続ごとに短命ticketを再取得し、最後のsequenceから再開する。受信成功時にbackoffをリセットする | Web UI統合時 | 検討済み |
 | D-42 | 大きなDiff／ログの遅延読み込み | — | — | Web UI統合時 | 未 |

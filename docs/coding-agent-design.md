@@ -421,6 +421,7 @@ export interface AgentSession {
     | 'waiting_for_approval';
 
   createdAt: string;
+  updatedAt?: string;
 
   closedAt?: string;
 }
@@ -1093,6 +1094,8 @@ src/auth.test.ts
 ### サーバ選択
 
 Web版ではSession画面を開いたとき、右上のリポジトリ選択は「All」から始める。「All」ではサーバとSession状態の条件に一致する全リポジトリ・通常DirectoryのSessionを表示する。個別選択では、接続先とリポジトリのWorkspaceパスが一致するSessionだけを一覧に表示する。候補にはGitHub監視未登録のリポジトリも含める。VS Code版もSession履歴で「All」とリポジトリ別表示を切り替えられる。
+
+Web版とVS Code版のSession履歴は更新日時の降順で表示する。Managerは作成時刻を初期値とし、Session Eventの保存や終了・再開時に更新時刻を進める。既存Sessionの値は保存済みの作成・終了時刻、Run、Eventから補う。単一ノードの一覧とカーソルは更新時刻とSession IDで順序を確定し、全サーバー集約は各ノードから取得した更新時刻を使う。更新時刻のない接続先のSessionは作成時刻で比較する。
 
 Web版のサーバ選択プルダウンは共通ナビゲーション右上のリポジトリ選択プルダウン直後に配置し、Session以外の画面でも常時表示する。右上で選択したノードIDはSession一覧のフィルタ条件として共通状態に保持し、Session画面は変更を検知してAPI base path、Session一覧、Providerを選択先へ切り替える。Session作成フォームにはProviderの直下に独立したHostnameプルダウンを表示し、新規Sessionの作成先、作成先で利用可能なProvider、およびWorkspaceのデフォルト値だけを切り替える。Hostnameを変更しても表示中のSession一覧と右上のサーバ選択は変更しない。「全サーバ」は保存設定がない場合にデフォルトで有効とし、有効な間は右上の選択にかかわらず接続可能な全サーバのSessionを一覧表示する。ユーザーが無効にした設定は次回表示にも保持する。Issue／PRの一覧・詳細、Job、GitHub監視設定も右上の選択変更を検知し、選択先サーバーのリポジトリ、ルール、イベント、Providerを再取得する。画面遷移とJob／Issue／PRからSessionへのリンクは`node` queryを保持し、再読み込み後も同じサーバーを選択する。
 

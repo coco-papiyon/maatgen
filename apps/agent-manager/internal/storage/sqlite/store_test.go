@@ -172,9 +172,59 @@ func TestListSessionsWithKeysetCursor(t *testing.T) {
 	if err != nil || len(first) != 2 || first[0].ID != "session-3" || first[1].ID != "session-2" {
 		t.Fatalf("first page = %#v, err = %v", first, err)
 	}
-	second, err := store.ListSessions(ctx, 2, &protocol.SessionCursor{CreatedAt: first[1].CreatedAt, ID: first[1].ID}, "", "")
+	second, err := store.ListSessions(ctx, 2, &protocol.SessionCursor{UpdatedAt: first[1].UpdatedAt, ID: first[1].ID}, "", "")
 	if err != nil || len(second) != 1 || second[0].ID != "session-1" {
 		t.Fatalf("second page = %#v, err = %v", second, err)
+	}
+}
+
+func TestListSessionsOrdersByActivityAcrossPages(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "manager.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	base := time.Date(2026, 8, 15, 1, 0, 0, 0, time.UTC)
+	for index, id := range []string{"old", "middle", "new"} {
+		if err := store.CreateSession(ctx, protocol.AgentSession{
+			ID: id, Agent: protocol.AgentCodex, Workspace: "C:/repo",
+			Status: protocol.SessionActive, CreatedAt: base.Add(time.Duration(index) * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	latest := base.Add(3*time.Minute + 10*time.Millisecond)
+	for _, event := range []protocol.SessionEvent{
+		{ID: "first", SessionID: "old", Source: protocol.EventSourceUser, Type: protocol.EventTypeUserPrompt, Timestamp: latest},
+		{ID: "late", SessionID: "old", Source: protocol.EventSourceManager, Type: protocol.EventTypeRunCompleted, Timestamp: base},
+	} {
+		if _, err := store.AppendEvent(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.CloseSession(ctx, "middle", latest); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.ListSessions(ctx, 1, nil, "", "C:/repo")
+	if err != nil || len(first) != 1 || first[0].ID != "old" || !first[0].UpdatedAt.Equal(latest) {
+		t.Fatalf("first page = %#v, err = %v", first, err)
+	}
+	cursor := &protocol.SessionCursor{UpdatedAt: first[0].UpdatedAt, ID: first[0].ID}
+	second, err := store.ListSessions(ctx, 2, cursor, "", "C:/repo")
+	if err != nil || len(second) != 2 || second[0].ID != "middle" || !second[0].UpdatedAt.Equal(latest) || second[1].ID != "new" {
+		t.Fatalf("second page = %#v, err = %v", second, err)
+	}
+
+	reopened := latest.Add(time.Millisecond)
+	if err := store.ReopenSession(ctx, "middle", reopened); err != nil {
+		t.Fatal(err)
+	}
+	first, err = store.ListSessions(ctx, 1, nil, protocol.SessionActive, "")
+	if err != nil || len(first) != 1 || first[0].ID != "middle" || !first[0].UpdatedAt.Equal(reopened) {
+		t.Fatalf("first page after reopening = %#v, err = %v", first, err)
 	}
 }
 
@@ -248,7 +298,7 @@ func TestListSessionsFiltersRepositoryBeforePagination(t *testing.T) {
 	if err != nil || len(first) != 1 || first[0].ID != "newer" {
 		t.Fatalf("first repository page=%#v, err=%v", first, err)
 	}
-	cursor := &protocol.SessionCursor{CreatedAt: first[0].CreatedAt, ID: first[0].ID}
+	cursor := &protocol.SessionCursor{UpdatedAt: first[0].UpdatedAt, ID: first[0].ID}
 	second, err := store.ListSessions(ctx, 1, cursor, protocol.SessionActive, "C:/repo")
 	if err != nil || len(second) != 1 || second[0].ID != "older" {
 		t.Fatalf("second repository page=%#v, err=%v", second, err)
@@ -601,7 +651,7 @@ func TestMultiAgentMigrationPreservesCodexSessions(t *testing.T) {
 	if _, err = db.ExecContext(ctx, `INSERT INTO runs(id, session_id, status, prompt, created_at) VALUES ('run-old', 'session-old', 'completed', 'done', '2026-08-15T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ExecContext(ctx, `INSERT INTO events(id, session_id, run_id, sequence, source, event_type, schema_version, payload_json, created_at) VALUES ('event-old', 'session-old', 'run-old', 1, 'codex', 'run_completed', 1, '{}', '2026-08-15T00:00:00Z')`); err != nil {
+	if _, err = db.ExecContext(ctx, `INSERT INTO events(id, session_id, run_id, sequence, source, event_type, schema_version, payload_json, created_at) VALUES ('event-old', 'session-old', 'run-old', 1, 'codex', 'run_completed', 1, '{}', '2026-08-15T01:00:00.123Z')`); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Close(); err != nil {
@@ -616,6 +666,9 @@ func TestMultiAgentMigrationPreservesCodexSessions(t *testing.T) {
 	session, err := store.GetSession(ctx, "session-old")
 	if err != nil || session.AgentThreadID == nil || *session.AgentThreadID != "thread-old" {
 		t.Fatalf("session = %#v, err = %v", session, err)
+	}
+	if want := time.Date(2026, 8, 15, 1, 0, 0, int(123*time.Millisecond), time.UTC); !session.UpdatedAt.Equal(want) {
+		t.Fatalf("migrated session updatedAt = %v, want %v", session.UpdatedAt, want)
 	}
 	if _, err = store.GetRun(ctx, "run-old"); err != nil {
 		t.Fatalf("preserved run: %v", err)

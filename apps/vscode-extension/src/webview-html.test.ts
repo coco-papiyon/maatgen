@@ -63,6 +63,7 @@ describe('renderWebviewHtml', () => {
     expect(html).toContain('const effectiveModel = provider?.models?.includes(selectedModel)');
     expect(html).toContain("type: 'model.select'");
     expect(html).toContain("session.agent + ' · ' + session.status");
+    expect(html).toContain('new Date(session.updatedAt ?? session.createdAt)');
     expect(html).toContain("session.activeRunStatus === 'running' || session.activeRunStatus === 'queued'");
     expect(html).toContain("session.activeRunStatus === 'queued' ? '待機中' : '実行中'");
     expect(html).toContain("session.activeRunStatus === 'waiting_for_approval'");

@@ -21,6 +21,7 @@ export interface AgentSession {
   githubItemKind?: 'issue' | 'pull_request';
   githubItemNumber?: number;
   createdAt: string;
+  updatedAt?: string;
   closedAt?: string;
   firstPrompt?: string;
   activeRunStatus?: 'queued' | 'starting' | 'running' | 'waiting_for_approval';

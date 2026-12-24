@@ -240,8 +240,8 @@ func (s *Store) CreateSession(ctx context.Context, session protocol.AgentSession
 		INSERT INTO sessions(
 			id, agent, workspace, workspace_kind, agent_thread_id, status, trigger_source,
 			github_monitor_event, github_rule_id, github_item_kind, github_item_number,
-			created_at, closed_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			created_at, closed_at, updated_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session.ID,
 		session.Agent,
 		session.Workspace,
@@ -255,6 +255,7 @@ func (s *Store) CreateSession(ctx context.Context, session protocol.AgentSession
 		session.GitHubItemNumber,
 		formatTime(session.CreatedAt),
 		nullableTime(session.ClosedAt),
+		session.LastActivityAt().UnixMilli(),
 	)
 	if err != nil {
 		return fmt.Errorf("create session: %w", err)
@@ -265,7 +266,7 @@ func (s *Store) CreateSession(ctx context.Context, session protocol.AgentSession
 const selectSessionWithRunDetails = `
 		SELECT id, agent, workspace, workspace_kind, agent_thread_id, status, trigger_source,
 			github_monitor_event, github_rule_id, github_item_kind, github_item_number,
-			created_at, closed_at,
+			created_at, closed_at, updated_at_ms,
 			(SELECT prompt FROM runs WHERE runs.session_id = sessions.id
 				ORDER BY julianday(runs.created_at) ASC, runs.id ASC LIMIT 1) AS first_prompt,
 			(SELECT status FROM runs WHERE runs.session_id = sessions.id
@@ -294,15 +295,13 @@ func (s *Store) ListSessions(ctx context.Context, limit int, before *protocol.Se
 		args = append(args, workspace)
 	}
 	if before != nil {
-		conditions = append(conditions, `(julianday(created_at) < julianday(?)
-			OR (julianday(created_at) = julianday(?) AND id < ?))`)
-		formatted := formatTime(before.CreatedAt)
-		args = append(args, formatted, formatted, before.ID)
+		conditions = append(conditions, "(updated_at_ms, id) < (?, ?)")
+		args = append(args, before.UpdatedAt.UnixMilli(), before.ID)
 	}
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
-	query += ` ORDER BY julianday(created_at) DESC, id DESC LIMIT ?`
+	query += ` ORDER BY updated_at_ms DESC, id DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -353,11 +352,11 @@ func (s *Store) UpdateSessionThreadID(ctx context.Context, id, threadID string) 
 
 func (s *Store) CloseSession(ctx context.Context, id string, closedAt time.Time) error {
 	result, err := s.db.ExecContext(ctx,
-		`UPDATE sessions SET status = ?, closed_at = COALESCE(closed_at, ?)
-		 WHERE id = ? AND NOT EXISTS (
+		`UPDATE sessions SET status = ?, closed_at = COALESCE(closed_at, ?), updated_at_ms = MAX(updated_at_ms, ?)
+		 WHERE id = ? AND status = 'active' AND NOT EXISTS (
 		   SELECT 1 FROM runs WHERE session_id = ? AND status IN ('queued', 'starting', 'running', 'waiting_for_approval')
 		 )`,
-		protocol.SessionClosed, formatTime(closedAt), id, id,
+		protocol.SessionClosed, formatTime(closedAt), closedAt.UnixMilli(), id, id,
 	)
 	if err != nil {
 		return fmt.Errorf("close session: %w", err)
@@ -384,11 +383,11 @@ func (s *Store) CloseSession(ctx context.Context, id string, closedAt time.Time)
 	return nil
 }
 
-func (s *Store) ReopenSession(ctx context.Context, id string) error {
+func (s *Store) ReopenSession(ctx context.Context, id string, reopenedAt time.Time) error {
 	result, err := s.db.ExecContext(ctx,
-		`UPDATE sessions SET status = ?, closed_at = NULL
+		`UPDATE sessions SET status = ?, closed_at = NULL, updated_at_ms = MAX(updated_at_ms, ?)
 		 WHERE id = ? AND status = ?`,
-		protocol.SessionActive, id, protocol.SessionClosed,
+		protocol.SessionActive, reopenedAt.UnixMilli(), id, protocol.SessionClosed,
 	)
 	if err != nil {
 		return fmt.Errorf("reopen session: %w", err)
@@ -517,6 +516,7 @@ func scanSession(row scanner) (protocol.AgentSession, error) {
 	var threadID, closedAt, triggerSource, itemKind sql.NullString
 	var firstPrompt, activeRunStatus sql.NullString
 	var createdAt string
+	var updatedAtMillis int64
 	dest := []any{
 		&session.ID,
 		&session.Agent,
@@ -531,6 +531,7 @@ func scanSession(row scanner) (protocol.AgentSession, error) {
 		&session.GitHubItemNumber,
 		&createdAt,
 		&closedAt,
+		&updatedAtMillis,
 		&firstPrompt,
 		&activeRunStatus,
 	}
@@ -560,6 +561,7 @@ func scanSession(row scanner) (protocol.AgentSession, error) {
 		return protocol.AgentSession{}, fmt.Errorf("scan session created_at: %w", err)
 	}
 	session.CreatedAt = parsedCreatedAt
+	session.UpdatedAt = time.UnixMilli(updatedAtMillis).UTC()
 	if threadID.Valid {
 		session.AgentThreadID = &threadID.String
 	}

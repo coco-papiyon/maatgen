@@ -18,7 +18,7 @@ func nestedSessionHandler(session protocol.AgentSession) http.Handler {
 
 func TestAggregateSessionsMergesLocalConnectedAndUpstreamNodes(t *testing.T) {
 	local := protocol.AgentSession{ID: "session-local", Status: protocol.SessionActive, CreatedAt: time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)}
-	lower := protocol.AgentSession{ID: "session-lower", Status: protocol.SessionActive, CreatedAt: time.Date(2026, 8, 15, 10, 0, 0, 0, time.UTC)}
+	lower := protocol.AgentSession{ID: "session-lower", Status: protocol.SessionActive, CreatedAt: time.Date(2026, 8, 15, 10, 0, 0, 0, time.UTC), UpdatedAt: time.Date(2026, 8, 15, 15, 0, 0, 0, time.UTC)}
 	upper := protocol.AgentSession{ID: "session-upper", Status: protocol.SessionActive, CreatedAt: time.Date(2026, 8, 15, 14, 0, 0, 0, time.UTC)}
 
 	config := testConfig()
@@ -52,14 +52,13 @@ func TestAggregateSessionsMergesLocalConnectedAndUpstreamNodes(t *testing.T) {
 	if len(response.Sessions) != 3 {
 		t.Fatalf("sessions = %+v, want 3", response.Sessions)
 	}
-	// Newest createdAt first: upper, local, lower.
-	if response.Sessions[0].ID != "session-upper" || response.Sessions[0].NodeID != "upstream:u1" || response.Sessions[0].NodeName != "Office Server" {
+	if response.Sessions[0].ID != "session-lower" || response.Sessions[0].NodeID != "linux-dev" || response.Sessions[0].NodeName != "Linux dev box" {
 		t.Fatalf("sessions[0] = %+v", response.Sessions[0])
 	}
-	if response.Sessions[1].ID != "session-local" || response.Sessions[1].NodeID != "local" || response.Sessions[1].NodeName != "Local" {
+	if response.Sessions[1].ID != "session-upper" || response.Sessions[1].NodeID != "upstream:u1" || response.Sessions[1].NodeName != "Office Server" {
 		t.Fatalf("sessions[1] = %+v", response.Sessions[1])
 	}
-	if response.Sessions[2].ID != "session-lower" || response.Sessions[2].NodeID != "linux-dev" || response.Sessions[2].NodeName != "Linux dev box" {
+	if response.Sessions[2].ID != "session-local" || response.Sessions[2].NodeID != "local" || response.Sessions[2].NodeName != "Local" {
 		t.Fatalf("sessions[2] = %+v", response.Sessions[2])
 	}
 	if len(response.UnavailableNodes) != 0 {

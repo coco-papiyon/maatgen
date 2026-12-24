@@ -714,7 +714,7 @@ func closeExpiredSessions(ctx context.Context, store *storesqlite.Store, session
 			return closed, nil
 		}
 		last := page[len(page)-1]
-		cursor = &protocol.SessionCursor{CreatedAt: last.CreatedAt, ID: last.ID}
+		cursor = &protocol.SessionCursor{UpdatedAt: last.UpdatedAt, ID: last.ID}
 	}
 }
 

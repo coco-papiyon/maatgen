@@ -962,6 +962,47 @@ describe('App with MockAgentApi', () => {
     expect(wrapper.find('.load-more').exists()).toBe(false);
   });
 
+  it('moves an older session to the top after sending a prompt', async () => {
+    const { wrapper } = await mountApp();
+    const first = () => wrapper.get('.session-list .session-item');
+    expect(first().attributes('title')).toBe('C:/demo/success');
+    const older = wrapper.get('.session-item[title="C:/demo/multi-hunk"]');
+    await older.trigger('click');
+    await flushPromises();
+    await wrapper.get('.composer textarea').setValue('続きの指示');
+    await wrapper.get('form.composer').trigger('submit');
+    await flushPromises();
+
+    expect(first().attributes('title')).toBe('C:/demo/multi-hunk');
+    expect(first().text()).toContain('に更新');
+    expect(wrapper.findAll('.session-item')).toHaveLength(6);
+  });
+
+  it('refreshes the loaded history window in update order after sending a prompt', async () => {
+    localStorage.setItem('maatgen.showAllServers', '0');
+    const api = new MockAgentApi();
+    for (let index = 0; index < 24; index++) {
+      await api.createSession({ agent: 'codex', workspace: `C:/demo/extra-${index}` });
+    }
+    const { wrapper } = await mountApp(api);
+    expect(wrapper.findAll('.session-item')).toHaveLength(25);
+    await wrapper.get('.load-more').trigger('click');
+    await flushPromises();
+
+    const older = wrapper.get('.session-item[title="C:/demo/multi-hunk"]');
+    await older.trigger('click');
+    await flushPromises();
+    await wrapper.get('.composer textarea').setValue('続きの指示');
+    await wrapper.get('form.composer').trigger('submit');
+    await flushPromises();
+
+    const workspaces = wrapper.findAll('.session-item').map((item) => item.attributes('title'));
+    expect(workspaces[0]).toBe('C:/demo/multi-hunk');
+    expect(new Set(workspaces).size).toBe(30);
+    expect(workspaces).toHaveLength(30);
+    expect(wrapper.find('.load-more').exists()).toBe(false);
+  });
+
   it('shows an actionable Manager diagnostic when the Manager is unreachable', async () => {
     class OfflineApi extends MockAgentApi {
       override async listSessions(): Promise<never> {

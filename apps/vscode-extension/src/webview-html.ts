@@ -349,7 +349,7 @@ export function renderWebviewHtml(options: WebviewHtmlOptions): string {
           const meta = document.createElement('span');
           const repository = workspaceTitle(session.workspace);
           const workspaceLabel = title.textContent === repository ? '' : repository + ' · ';
-          meta.textContent = workspaceLabel + session.agent + ' · ' + session.status + ' · ' + new Date(session.createdAt).toLocaleString();
+          meta.textContent = workspaceLabel + session.agent + ' · ' + session.status + ' · ' + new Date(session.updatedAt ?? session.createdAt).toLocaleString();
           button.append(title);
           if (session.activeRunStatus === 'waiting_for_approval') {
             const approvalMark = document.createElement('span');

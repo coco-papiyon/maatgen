@@ -120,10 +120,10 @@ export interface AgentApi {
   listProviders(nodeId?: string, includeUnavailable?: boolean): Promise<ProviderListResponse>;
   setProviderModel(provider: string, model: string): Promise<void>;
   setProviderModels(provider: string, models: string[], nodeId?: string): Promise<Provider>;
-  listSessions(cursor?: string, limit?: number, status?: SessionStatusFilter, scope?: { nodeId: string; workspace: string }): Promise<SessionListResponse>;
+  listSessions(cursor?: string, limit?: number, status?: SessionStatusFilter, scope?: { nodeId: string; workspace?: string }): Promise<SessionListResponse>;
   listSessionRepositories(nodeId: string): Promise<string[]>;
   // ADR-009 Decision 5.1: sessions from every reachable node (this node
-  // plus every connected downstream/upstream node) merged by createdAt.
+  // plus every connected downstream/upstream node) merged by last activity.
   // Always at the top-level base path (never prefixed by setApiBasePath)
   // for the same reason as node management: it fans out across nodes
   // itself rather than describing whichever node is currently selected.
@@ -310,7 +310,7 @@ export const httpAgentApi: AgentApi = {
   listSessions(cursor, limit = 25, status = 'active', scope) {
     const query = new URLSearchParams({ limit: String(limit), status });
     if (cursor) query.set('cursor', cursor);
-    if (scope) query.set('workspace', scope.workspace);
+    if (scope?.workspace) query.set('workspace', scope.workspace);
     return requestForNode(scope?.nodeId, `/api/v1/sessions?${query}`);
   },
   async listSessionRepositories(nodeId) {
