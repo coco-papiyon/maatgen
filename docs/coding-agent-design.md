@@ -366,6 +366,8 @@ copilot -C <repository> --prompt <message> --output-format json \
 
 CopilotのUsageはtoken数を共通Usageへ転記せず、`assistant.usage`または`assistant.message.data.model`の`model`を実動作モデルとして記録する。特に`--model auto`では、この値を選択結果として表示する。課金量はモデル倍率の`cost`ではなく、`copilotUsage.totalNanoAiu / 1_000_000_000`をAI creditsとしてRun内で加算する。旧CLIが`assistant.usage`を出さず最終`result.usage.premiumRequests`だけを出す場合は、その値を取得して既存Usageへ保存する。
 
+Copilot Adapterは本体セッションの`result`、`session.idle`、`session.shutdown`を受信したら、CLIが残りの出力を流して終了するまで最長2秒待つ。猶予を超えた場合はRunのプロセスツリーを停止し、終了通知から得た結果を返す。モデル呼び出しごとの`assistant.turn_end`やモデルの`session.task_complete`は猶予を開始しない。停止要求は出力ストリームの終了後も有効で、終了猶予と手動停止、設定済みのRunタイムアウトを区別する。Managerはプロセス処理が戻った後にafter checkpointとRunの終端状態を保存する。
+
 料金表はManager起動時に公式Webページから取得し、`model_pricing`へモデル別の入力／cached入力／cache write／出力単価と取得元URL・取得時刻を保存する。Codexは保存済みtoken数からUSDコストを算出し、CopilotはAI credit（1 credit = $0.01）をUSDへ変換する。料金取得に失敗してもRunは継続し、コストは未算出として扱う。
 
 過去データのバックフィルは`cost_usd IS NULL`の全Usageを対象にする。CopilotはAI creditだけで計算でき、旧Codexデータにモデルが保存されていない場合は現在のprovider default、未指定なら先頭の設定モデルを使用する。

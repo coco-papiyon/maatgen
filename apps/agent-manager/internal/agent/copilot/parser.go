@@ -21,6 +21,7 @@ type envelope struct {
 	AgentID   string          `json:"agentId"`
 	SessionID string          `json:"sessionId"`
 	Model     string          `json:"model"`
+	ExitCode  *int            `json:"exitCode"`
 	Usage     *resultUsage    `json:"usage"`
 	Data      json.RawMessage `json:"data"`
 }
@@ -39,6 +40,7 @@ type eventData struct {
 	ErrorType       string          `json:"errorType"`
 	Message         string          `json:"message"`
 	ShutdownType    string          `json:"shutdownType"`
+	Aborted         bool            `json:"aborted"`
 	InputTokens     *int64          `json:"inputTokens"`
 	OutputTokens    *int64          `json:"outputTokens"`
 	ReasoningTokens *int64          `json:"reasoningTokens"`
@@ -139,7 +141,7 @@ func ParseLine(line string) agent.ParsedLine {
 		parsed.Events = []agent.NormalizedEvent{newEvent(protocol.EventTypeCommandCompleted, map[string]any{
 			"itemId": data.ToolCallID, "status": completionStatus(data.Success), "result": rawOrEmptyObject(data.Result), "error": rawOrEmptyObject(data.Error),
 		})}
-	case "session.idle", "assistant.turn_end", "session.task_complete":
+	case "session.idle":
 		parsed.Events = []agent.NormalizedEvent{newEvent(protocol.EventTypeRunCompleted, map[string]any{"copilotType": source.Type})}
 	case "session.error":
 		parsed.Events = []agent.NormalizedEvent{newEvent(protocol.EventTypeRunFailed, map[string]any{
@@ -157,6 +159,32 @@ func ParseLine(line string) agent.ParsedLine {
 		parsed.Ignored = true
 	}
 	return parsed
+}
+
+// Only signals from the main session can start the exit countdown.
+func terminalExitCode(line string) (int, bool) {
+	var source envelope
+	if err := json.Unmarshal([]byte(line), &source); err != nil || source.AgentID != "" {
+		return 0, false
+	}
+	switch source.Type {
+	case "result":
+		if source.ExitCode != nil {
+			return *source.ExitCode, true
+		}
+		return 0, true
+	case "session.idle", "session.shutdown":
+		var data eventData
+		if len(source.Data) > 0 && json.Unmarshal(source.Data, &data) != nil {
+			return 0, false
+		}
+		if data.Aborted || data.ShutdownType == "error" {
+			return 1, true
+		}
+		return 0, true
+	default:
+		return 0, false
+	}
 }
 
 func completionStatus(success bool) string {

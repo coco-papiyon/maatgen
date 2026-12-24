@@ -18,9 +18,13 @@ import (
 	copilotsdk "github.com/github/copilot-sdk/go"
 )
 
-const DefaultTimeout = 30 * time.Minute
+const (
+	DefaultTimeout = 30 * time.Minute
+	exitGrace      = 2 * time.Second
+)
 
 var ErrUnavailable = agent.ErrUnavailable
+var errExitGraceElapsed = errors.New("Copilot CLI did not exit after its final event")
 
 type processRunner interface {
 	Run(ctx context.Context, spec process.Spec, handler process.Handler) (process.Result, error)
@@ -47,7 +51,7 @@ func (*Adapter) Name() protocol.AgentName { return protocol.AgentCopilot }
 func (*Adapter) ParseLine(line string) agent.ParsedLine { return ParseLine(line) }
 
 // Check determines availability by actually attempting to run "<binaryName>
-// --version" (through the same Runner Run uses to launch the CLI for real),
+// --version" (through the same process runner used to launch a Run),
 // rather than pre-checking with exec.LookPath/os.Stat first. Passing the bare
 // binaryName lets exec.Command resolve it at process-start time — the same
 // resolution a shell or a later Run call would perform — so this reports a
@@ -96,6 +100,9 @@ func (a *Adapter) Run(ctx context.Context, request agent.RunRequest, emit agent.
 	a.mu.RUnlock()
 	if info.Path == "" {
 		if info, err = a.Check(ctx); err != nil {
+			if ctx.Err() != nil {
+				return agent.RunResult{Canceled: true}, fmt.Errorf("%w: %v", process.ErrCanceled, ctx.Err())
+			}
 			return agent.RunResult{}, err
 		}
 	}
@@ -125,18 +132,45 @@ func (a *Adapter) Run(ctx context.Context, request agent.RunRequest, emit agent.
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	result, err := a.runner.Run(ctx, process.Spec{
+	runCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var exitTimer *time.Timer
+	var terminalCode int
+	result, err := a.runner.Run(runCtx, process.Spec{
 		Path: info.Path, Args: args, Dir: directory, Timeout: timeout,
 	}, func(output process.Output) error {
-		if emit == nil {
-			return nil
-		}
 		stream := agent.OutputStdout
 		if output.Stream == process.Stderr {
 			stream = agent.OutputStderr
 		}
-		return emit(agent.Output{Stream: stream, Line: output.Line})
+		if emit != nil {
+			if err := emit(agent.Output{Stream: stream, Line: output.Line}); err != nil {
+				return err
+			}
+		}
+		if output.Stream == process.Stdout {
+			if code, terminal := terminalExitCode(output.Line); terminal {
+				if code != 0 {
+					terminalCode = code
+				}
+				if exitTimer == nil {
+					// Allow the CLI to flush its final result and close normally.
+					exitTimer = time.AfterFunc(exitGrace, func() { stop(errExitGraceElapsed) })
+				}
+			}
+		}
+		return nil
 	})
+	if exitTimer != nil {
+		exitTimer.Stop()
+	}
+	if result.Canceled && ctx.Err() == nil && errors.Is(context.Cause(runCtx), errExitGraceElapsed) {
+		result.Canceled = false
+		result.ExitCode = terminalCode
+		err = nil
+	} else if err == nil && result.ExitCode == 0 {
+		result.ExitCode = terminalCode
+	}
 	return agent.RunResult{
 		ExitCode: result.ExitCode, StartedAt: result.StartedAt, FinishedAt: result.FinishedAt,
 		Canceled: result.Canceled, TimedOut: result.TimedOut,

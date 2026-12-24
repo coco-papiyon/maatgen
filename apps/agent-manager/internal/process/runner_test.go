@@ -61,6 +61,16 @@ func TestRunnerStopsWhenOutputHandlerFails(t *testing.T) {
 	}
 }
 
+func TestRunnerTimesOutAfterOutputCloses(t *testing.T) {
+	t.Setenv("MAATGEN_PROCESS_HELPER", "1")
+	spec := helperSpec("close-output")
+	spec.Timeout = 2 * time.Second
+	result, err := (Runner{}).Run(context.Background(), spec, nil)
+	if !result.TimedOut || !errors.Is(err, ErrTimeout) {
+		t.Fatalf("timeout result = %#v, err = %v", result, err)
+	}
+}
+
 func TestProcessHelper(t *testing.T) {
 	if os.Getenv("MAATGEN_PROCESS_HELPER") != "1" {
 		return
@@ -80,6 +90,11 @@ func TestProcessHelper(t *testing.T) {
 		os.Exit(0)
 	case "stream-then-sleep":
 		fmt.Println("event")
+		time.Sleep(10 * time.Second)
+		os.Exit(0)
+	case "close-output":
+		_ = os.Stdout.Close()
+		_ = os.Stderr.Close()
 		time.Sleep(10 * time.Second)
 		os.Exit(0)
 	default:

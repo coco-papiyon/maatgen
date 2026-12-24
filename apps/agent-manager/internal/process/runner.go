@@ -100,28 +100,30 @@ func (Runner) Run(ctx context.Context, spec Spec, handler Handler) (Result, erro
 	var handlerMu sync.Mutex
 	stopOnce := sync.Once{}
 	stop := func() {
-		stopOnce.Do(func() { _ = contained.Terminate(command) })
+		stopOnce.Do(func() {
+			_ = contained.Terminate(command)
+			// A descendant can keep an inherited pipe open after termination.
+			_ = stdout.Close()
+			_ = stderr.Close()
+		})
 	}
-	scanErrors := make(chan error, 2)
-	go scanOutput(stdout, Stdout, handler, &handlerMu, stop, scanErrors)
-	go scanOutput(stderr, Stderr, handler, &handlerMu, stop, scanErrors)
-
-	var contextErr error
-	var scanErr error
-	contextDone := runCtx.Done()
-	for range 2 {
-		select {
-		case err := <-scanErrors:
-			if err != nil && scanErr == nil {
-				scanErr = err
-			}
-		case <-contextDone:
-			contextErr = runCtx.Err()
-			contextDone = nil
+	// Keep cancellation active through Wait, even if the CLI closes both
+	// output streams before exiting.
+	stopOnCancel := context.AfterFunc(runCtx, stop)
+	defer func() {
+		if !stopOnCancel() {
 			stop()
-			if err := <-scanErrors; err != nil && scanErr == nil {
-				scanErr = err
-			}
+		}
+	}()
+	scanErrors := make(chan error, 2)
+	go scanOutput(stdout, Stdout, handler, &handlerMu, scanErrors)
+	go scanOutput(stderr, Stderr, handler, &handlerMu, scanErrors)
+
+	var scanErr error
+	for range 2 {
+		if err := <-scanErrors; err != nil && scanErr == nil {
+			scanErr = err
+			stop()
 		}
 	}
 	waitErr := command.Wait()
@@ -130,16 +132,16 @@ func (Runner) Run(ctx context.Context, spec Spec, handler Handler) (Result, erro
 		result.ExitCode = command.ProcessState.ExitCode()
 	}
 
-	if scanErr != nil {
-		return result, scanErr
-	}
-	if contextErr != nil {
+	if contextErr := runCtx.Err(); contextErr != nil {
 		if errors.Is(contextErr, context.DeadlineExceeded) && ctx.Err() == nil {
 			result.TimedOut = true
 			return result, fmt.Errorf("%w after %s", ErrTimeout, spec.Timeout)
 		}
 		result.Canceled = true
 		return result, fmt.Errorf("%w: %v", ErrCanceled, contextErr)
+	}
+	if scanErr != nil {
+		return result, scanErr
 	}
 	var exitError *exec.ExitError
 	if waitErr != nil && !errors.As(waitErr, &exitError) {
@@ -153,7 +155,6 @@ func scanOutput(
 	stream Stream,
 	handler Handler,
 	handlerMu *sync.Mutex,
-	stop func(),
 	result chan<- error,
 ) {
 	scanner := bufio.NewScanner(reader)
@@ -166,13 +167,11 @@ func scanOutput(
 		err := handler(Output{Stream: stream, Line: scanner.Text()})
 		handlerMu.Unlock()
 		if err != nil {
-			stop()
 			result <- fmt.Errorf("handle %s: %w", stream, err)
 			return
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		stop()
 		result <- fmt.Errorf("read %s: %w", stream, err)
 		return
 	}
