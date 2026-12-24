@@ -62,8 +62,16 @@ interface ProviderListResponse { providers: AgentProvider[]; }
 export class AgentManagerClient {
   constructor(private readonly baseUrl: string) {}
 
-  listProviders(): Promise<AgentProvider[]> {
-    return this.request<ProviderListResponse>('/api/v1/providers').then((response) => response.providers);
+  listProviders(includeUnavailable = false): Promise<AgentProvider[]> {
+    const path = includeUnavailable ? '/api/v1/providers?includeUnavailable=true' : '/api/v1/providers';
+    return this.request<ProviderListResponse>(path).then((response) => response.providers);
+  }
+
+  setProviderModels(providerId: string, models: string[]): Promise<AgentProvider> {
+    return this.request(`/api/v1/providers/${encodeURIComponent(providerId)}/models`, {
+      method: 'PUT',
+      body: JSON.stringify({ models }),
+    });
   }
 
   async listSessions(): Promise<AgentSession[]> {

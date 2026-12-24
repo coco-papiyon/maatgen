@@ -19,6 +19,7 @@ import (
 	runservice "github.com/coco-papiyon/maatgen/apps/agent-manager/internal/run"
 	sessionservice "github.com/coco-papiyon/maatgen/apps/agent-manager/internal/session"
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/storage"
+	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/toolconfig"
 )
 
 type Config struct {
@@ -34,8 +35,9 @@ type Config struct {
 	RunController           RunController
 	ChangeReader            ChangeReader
 	RestoreController       RestoreController
-	ListProviders           func(context.Context) ([]protocol.Provider, error)
+	ListProviders           func(ctx context.Context, includeUnavailable bool) ([]protocol.Provider, error)
 	ModelSetter             ModelSetter
+	ProviderModelsSetter    func(context.Context, protocol.AgentName, []string) (protocol.Provider, error)
 	UsageReader             UsageReader
 	ProviderUsageReader     ProviderUsageReader
 	UsageSummaryReader      UsageSummaryReader
@@ -199,7 +201,7 @@ func New(config Config, sessions SessionReader, events EventReader) *Server {
 		var providers []protocol.Provider
 		if config.ListProviders != nil {
 			var err error
-			providers, err = config.ListProviders(r.Context())
+			providers, err = config.ListProviders(r.Context(), r.URL.Query().Get("includeUnavailable") == "true")
 			if err != nil {
 				writeAPIError(w, http.StatusServiceUnavailable, "providers_unavailable", "provider catalog is unavailable", nil)
 				return
@@ -218,10 +220,27 @@ func New(config Config, sessions SessionReader, events EventReader) *Server {
 				return
 			}
 			if err := config.ModelSetter(r.Context(), protocol.AgentName(r.PathValue("id")), request.Model); err != nil {
-				writeAPIError(w, http.StatusInternalServerError, "model_persistence_failed", "model preference could not be saved", nil)
+				writeProviderModelsError(w, err)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
+		}))
+	}
+	if config.ProviderModelsSetter != nil {
+		mux.Handle("PUT /api/v1/providers/{id}/models", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request struct {
+				Models []string `json:"models"`
+			}
+			if err := readJSON(w, r, &request); err != nil || request.Models == nil {
+				writeAPIError(w, http.StatusBadRequest, "invalid_request", "models must be an array of model IDs", nil)
+				return
+			}
+			provider, err := config.ProviderModelsSetter(r.Context(), protocol.AgentName(r.PathValue("id")), request.Models)
+			if err != nil {
+				writeProviderModelsError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, provider)
 		}))
 	}
 	if config.SessionCreator != nil {
@@ -838,6 +857,17 @@ func writeGitOperationError(w http.ResponseWriter, err error) {
 		writeAPIError(w, http.StatusConflict, "git_conflict", err.Error(), nil)
 	default:
 		writeAPIError(w, http.StatusInternalServerError, "git_operation_failed", err.Error(), nil)
+	}
+}
+
+func writeProviderModelsError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, toolconfig.ErrProviderNotFound):
+		writeAPIError(w, http.StatusNotFound, "provider_not_found", "provider is not configured", nil)
+	case errors.Is(err, toolconfig.ErrInvalidModels):
+		writeAPIError(w, http.StatusBadRequest, "invalid_models", err.Error(), nil)
+	default:
+		writeAPIError(w, http.StatusInternalServerError, "model_persistence_failed", "model settings could not be saved", nil)
 	}
 }
 

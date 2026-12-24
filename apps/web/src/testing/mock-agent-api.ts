@@ -19,6 +19,7 @@ import type {
     GitHubTriggerRuleTestRequest,
     GitHubTriggerRuleTestResponse,
     NodeScopedSession,
+    Provider,
     ProviderUsage,
     RelayNode,
     RestoreStatus,
@@ -48,6 +49,7 @@ export class MockAgentApi implements AgentApi {
   private readonly listeners = new Map<string, Set<EventListener>>();
   private readonly runs = new Map<string, AgentRun>();
   private readonly runTimers = new Map<string, number[]>();
+  private readonly providersByNode = new Map<string, Provider[]>();
 
   private readonly githubMonitors = new Map<string, GitHubRepositoryMonitor>();
   private readonly githubRules = new Map<string, GitHubTriggerRule>();
@@ -87,17 +89,26 @@ export class MockAgentApi implements AgentApi {
     return 'C:/demo/current-repository';
   }
 
-  async listProviders() {
-    return {
-      providers: [
-        { id: 'codex' as const, label: 'Codex', models: ['gpt-5.6-sol'] },
-        { id: 'claude' as const, label: 'Claude Code', models: ['claude-opus-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'] },
-      ],
-    };
+  async listProviders(nodeId = 'local', _includeUnavailable = false) {
+    const providers = this.providersByNode.get(nodeId) ?? [
+      { id: 'codex' as const, label: 'Codex', models: ['gpt-5.6-sol'] },
+      { id: 'claude' as const, label: 'Claude Code', models: ['claude-opus-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'] },
+    ];
+    return { providers: clone(providers) };
   }
 
   async setProviderModel(_provider: string, _model: string) {
     return undefined;
+  }
+
+  async setProviderModels(providerId: string, models: string[], nodeId = 'local'): Promise<Provider> {
+    const { providers } = await this.listProviders(nodeId);
+    const provider = providers.find((candidate) => candidate.id === providerId);
+    if (!provider) throw new AgentApiError('provider is not configured', 404, 'provider_not_found');
+    provider.models = [...new Set(models)];
+    if (!provider.models.includes(provider.defaultModel ?? '')) delete provider.defaultModel;
+    this.providersByNode.set(nodeId, providers);
+    return clone(provider);
   }
 
   async listSessions(cursor?: string, limit = 25, status: SessionStatusFilter = 'active', scope?: { nodeId: string; workspace: string }) {

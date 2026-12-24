@@ -166,6 +166,40 @@ export class MaatgenWebviewViewProvider implements vscode.WebviewViewProvider {
     void this.syncSession();
   }
 
+  async editProviderModels(): Promise<void> {
+    try {
+      const providers = await this.manager.listProviders(true);
+      if (!providers.length) {
+        void vscode.window.showInformationMessage('設定済みのプロバイダーがありません。');
+        return;
+      }
+      const choice = await vscode.window.showQuickPick(
+        providers.map((provider) => ({ label: provider.label, provider })),
+        { placeHolder: '対応モデルを編集するプロバイダー' },
+      );
+      if (!choice) return;
+
+      const original = choice.provider.models.join(', ');
+      const value = await vscode.window.showInputBox({
+        title: `${choice.label} の対応モデル`,
+        prompt: 'モデル ID をカンマ区切りで入力します。空欄で一覧を空にします。',
+        value: original,
+      });
+      if (value === undefined || value === original) return;
+
+      const models = value.split(',').map((model) => model.trim()).filter(Boolean);
+      const updated = await this.manager.setProviderModels(choice.provider.id, models);
+      this.providers = this.providers.map((provider) => provider.id === updated.id ? updated : provider);
+      if (this.selectedProvider === updated.id && !updated.models.includes(this.selectedModel)) {
+        this.selectedModel = updated.defaultModel ?? '';
+      }
+      await this.syncSession();
+      void vscode.window.showInformationMessage(`${updated.label} の対応モデルを保存しました。`);
+    } catch (error) {
+      void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   dispose(): void {
     this.stopPolling();
   }

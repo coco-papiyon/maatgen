@@ -23,6 +23,7 @@ import type {
     GitHubTriggerRuleTestRequest,
     GitHubTriggerRuleTestResponse,
     NodeScopedSessionListResponse,
+    Provider,
     ProviderListResponse,
     ProviderUsage,
     RelayNode,
@@ -116,8 +117,9 @@ export interface GitHubItemQuery {
 
 export interface AgentApi {
   getDefaultWorkspace(nodeId?: string): Promise<string>;
-  listProviders(nodeId?: string): Promise<ProviderListResponse>;
+  listProviders(nodeId?: string, includeUnavailable?: boolean): Promise<ProviderListResponse>;
   setProviderModel(provider: string, model: string): Promise<void>;
+  setProviderModels(provider: string, models: string[], nodeId?: string): Promise<Provider>;
   listSessions(cursor?: string, limit?: number, status?: SessionStatusFilter, scope?: { nodeId: string; workspace: string }): Promise<SessionListResponse>;
   listSessionRepositories(nodeId: string): Promise<string[]>;
   // ADR-009 Decision 5.1: sessions from every reachable node (this node
@@ -290,13 +292,19 @@ export const httpAgentApi: AgentApi = {
     const config = await requestForNode<{ defaultWorkspace: string }>(nodeId, '/api/v1/runtime-config');
     return config.defaultWorkspace;
   },
-  listProviders(nodeId) {
-    return requestForNode(nodeId, '/api/v1/providers');
+  listProviders(nodeId, includeUnavailable) {
+    return requestForNode(nodeId, includeUnavailable ? '/api/v1/providers?includeUnavailable=true' : '/api/v1/providers');
   },
   setProviderModel(provider, model) {
     return request(`/api/v1/providers/${encodeURIComponent(provider)}/model`, {
       method: 'PUT',
       body: JSON.stringify({ model }),
+    });
+  },
+  setProviderModels(provider, models, nodeId) {
+    return requestForNode(nodeId, `/api/v1/providers/${encodeURIComponent(provider)}/models`, {
+      method: 'PUT',
+      body: JSON.stringify({ models }),
     });
   },
   listSessions(cursor, limit = 25, status = 'active', scope) {

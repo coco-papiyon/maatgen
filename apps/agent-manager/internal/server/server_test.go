@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -16,6 +17,7 @@ import (
 	runservice "github.com/coco-papiyon/maatgen/apps/agent-manager/internal/run"
 	sessionservice "github.com/coco-papiyon/maatgen/apps/agent-manager/internal/session"
 	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/storage"
+	"github.com/coco-papiyon/maatgen/apps/agent-manager/internal/toolconfig"
 )
 
 func TestHealth(t *testing.T) {
@@ -61,7 +63,7 @@ func TestRuntimeConfig(t *testing.T) {
 
 func TestProviderCatalog(t *testing.T) {
 	config := testConfig()
-	config.ListProviders = func(context.Context) ([]protocol.Provider, error) {
+	config.ListProviders = func(context.Context, bool) ([]protocol.Provider, error) {
 		return []protocol.Provider{{ID: protocol.AgentCodex, Label: "Codex", Models: []string{"model-a"}}}, nil
 	}
 	recorder := httptest.NewRecorder()
@@ -78,6 +80,56 @@ func TestProviderCatalog(t *testing.T) {
 	}
 }
 
+func TestProviderModelsRoutes(t *testing.T) {
+	configuration := toolconfig.Config{Providers: []protocol.Provider{
+		{ID: protocol.AgentCodex, Label: "Codex", Models: []string{"codex-model"}},
+		{ID: protocol.AgentClaude, Label: "Claude Code", Models: []string{"old"}, DefaultModel: "old"},
+	}}
+	path := filepath.Join(t.TempDir(), "providers.json")
+	config := testConfig()
+	config.ListProviders = func(_ context.Context, includeUnavailable bool) ([]protocol.Provider, error) {
+		if includeUnavailable {
+			return configuration.Providers, nil
+		}
+		return configuration.Providers[:1], nil
+	}
+	config.ProviderModelsSetter = func(_ context.Context, providerID protocol.AgentName, models []string) (protocol.Provider, error) {
+		return toolconfig.SaveProviderModels(path, &configuration, providerID, models)
+	}
+	handler := New(config, nil, nil).Handler()
+	for _, test := range []struct {
+		path   string
+		body   string
+		status int
+	}{
+		{"/api/v1/providers/claude/models", `{"models":null}`, http.StatusBadRequest},
+		{"/api/v1/providers/claude/models", `{}`, http.StatusBadRequest},
+		{"/api/v1/providers/claude/models", `{"models":[" "]}`, http.StatusBadRequest},
+		{"/api/v1/providers/missing/models", `{"models":["example"]}`, http.StatusNotFound},
+		{"/api/v1/providers/claude/models", `{"models":[]}`, http.StatusOK},
+	} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, jsonRequest(http.MethodPut, test.path, test.body))
+		if recorder.Code != test.status {
+			t.Fatalf("PUT %s %s returned %d, want %d: %s", test.path, test.body, recorder.Code, test.status, recorder.Body.String())
+		}
+	}
+	for _, path := range []string{"/api/v1/providers", "/api/v1/providers?includeUnavailable=true"} {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, apiRequest(http.MethodGet, path))
+		var catalog protocol.ProviderListResponse
+		if err := json.NewDecoder(recorder.Body).Decode(&catalog); err != nil || recorder.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d, err = %v", path, recorder.Code, err)
+		}
+		if path == "/api/v1/providers" && len(catalog.Providers) != 1 {
+			t.Fatalf("Run catalog = %#v", catalog)
+		}
+		if path != "/api/v1/providers" && (len(catalog.Providers) != 2 || catalog.Providers[1].Models == nil || len(catalog.Providers[1].Models) != 0 || catalog.Providers[1].DefaultModel != "") {
+			t.Fatalf("settings catalog = %#v", catalog)
+		}
+	}
+}
+
 func TestWebAndHealthRespondWhileProviderCatalogLoads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -85,7 +137,7 @@ func TestWebAndHealthRespondWhileProviderCatalogLoads(t *testing.T) {
 	ready := make(chan struct{})
 	config := testConfig()
 	config.StaticFS = fstest.MapFS{"index.html": {Data: []byte("<html>Maatgen</html>")}}
-	config.ListProviders = func(ctx context.Context) ([]protocol.Provider, error) {
+	config.ListProviders = func(ctx context.Context, _ bool) ([]protocol.Provider, error) {
 		close(started)
 		select {
 		case <-ready:

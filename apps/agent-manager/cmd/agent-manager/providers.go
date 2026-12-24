@@ -26,6 +26,9 @@ func checkProviderAvailability(ctx context.Context, adapters []agent.Adapter) ma
 }
 
 func discoverCodexModels(ctx context.Context, config toolconfig.Config) toolconfig.Config {
+	if config.ManualCodexModels {
+		return config
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	models, err := toolconfig.DiscoverCodexModels(ctx, "codex")
@@ -62,22 +65,7 @@ func refreshModelPricing(ctx context.Context, store *storesqlite.Store, provider
 		_ = store.UpsertModelPricing(pricingCtx, value)
 	}
 	for i := range providers {
-		provider := &providers[i]
-		// The startup snapshot may share the original map with config writers.
-		provider.Pricing = maps.Clone(provider.Pricing)
-		for _, model := range provider.Models {
-			p, err := store.GetModelPricing(pricingCtx, string(provider.ID), model)
-			if err != nil {
-				continue
-			}
-			if provider.Pricing == nil {
-				provider.Pricing = make(map[string]*protocol.ModelPricingInfo)
-			}
-			provider.Pricing[model] = &protocol.ModelPricingInfo{
-				InputPerMillion:  p.InputPerMillion,
-				OutputPerMillion: p.OutputPerMillion,
-			}
-		}
+		providers[i] = providerWithStoredPricing(pricingCtx, store, providers[i])
 	}
 	if backfilled, err := store.BackfillRunCosts(pricingCtx, fallbackModels); err != nil {
 		if ctx.Err() == nil {
@@ -86,4 +74,22 @@ func refreshModelPricing(ctx context.Context, store *storesqlite.Store, provider
 	} else if backfilled > 0 {
 		slog.Info("backfilled historical run costs", "count", backfilled)
 	}
+}
+
+func providerWithStoredPricing(ctx context.Context, store *storesqlite.Store, provider protocol.Provider) protocol.Provider {
+	provider.Pricing = maps.Clone(provider.Pricing)
+	for _, model := range provider.Models {
+		price, err := store.GetModelPricing(ctx, string(provider.ID), model)
+		if err != nil {
+			continue
+		}
+		if provider.Pricing == nil {
+			provider.Pricing = make(map[string]*protocol.ModelPricingInfo)
+		}
+		provider.Pricing[model] = &protocol.ModelPricingInfo{
+			InputPerMillion:  price.InputPerMillion,
+			OutputPerMillion: price.OutputPerMillion,
+		}
+	}
+	return provider
 }

@@ -927,6 +927,9 @@ finished_at
 ```
 
 Providerのモデル選択はブラウザだけに保持せず、Managerのツール設定に`defaultModel`として保存する。通常の実行ファイルでは設定パスを実行ファイル基準で解決し、`go run`の一時実行ファイルでは起動時のカレントディレクトリ基準に切り替える。
+
+Webの「モデル」画面とVS Codeの「Maatgen: Edit Provider Models」は、`GET /api/v1/providers?includeUnavailable=true`で設定済みのProviderを取得し、`PUT /api/v1/providers/{id}/models`で対象ProviderのRun用モデル一覧を保存する。Webは選択中のサーバーを、VS Codeは拡張が接続するManagerを使う。Managerはモデルの順序を保って重複を除き、既定モデルを削除した場合はCLIの既定に戻す。Codexの一覧を画面で保存すると`manualCodexModels`が有効になり、再起動後も保存済みの一覧を使う。承認レビュー用モデルは`commandApproval.reviewer.modelByProvider`から取得する。追加モデルの料金には保持済みのレートを使用し、次回起動時に公式ソースから更新する。
+
 Web／VS CodeのRun設定ではModelの隣にReasoning Effort（Default、low、medium、high、xhigh、max）を表示する。未指定時は各CLIの既定値に委譲し、指定値はProtocolの`reasoningEffort`としてAgent ManagerからCodex App Serverの`effort`、Claude Code／Copilot CLIの`--effort`へ渡す。
 
 ### prompts

@@ -18,6 +18,7 @@
   "activationEvents": [
     "onView:maatgen.sessions",
     "onCommand:maatgen.refresh",
+    "onCommand:maatgen.editProviderModels",
     "onCommand:maatgen.saveResponse"
   ],
   "contributes": {
@@ -46,6 +47,11 @@
         "title": "Maatgen: Refresh"
       },
       {
+        "command": "maatgen.editProviderModels",
+        "title": "Maatgen: Edit Provider Models",
+        "icon": "$(list-selection)"
+      },
+      {
         "command": "maatgen.focusPanel",
         "title": "Maatgen: Focus Panel",
         "icon": "media/maat.png"
@@ -72,6 +78,13 @@
         {
           "command": "maatgen.focusPanel",
           "when": "true"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "maatgen.editProviderModels",
+          "group": "navigation",
+          "when": "view == maatgen.sessions"
         }
       ],
       "editor/title": [

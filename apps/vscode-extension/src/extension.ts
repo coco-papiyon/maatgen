@@ -14,6 +14,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.languages.registerCodeLensProvider({ scheme: CheckpointDocumentProvider.scheme }, checkpointDocuments),
     vscode.window.registerWebviewViewProvider(MaatgenWebviewViewProvider.viewType, provider),
     vscode.commands.registerCommand('maatgen.refresh', () => provider.refresh()),
+    vscode.commands.registerCommand('maatgen.editProviderModels', () => provider.editProviderModels()),
     vscode.commands.registerCommand('maatgen.restoreHunk', (hunkId: string) => provider.restoreHunk(hunkId)),
     vscode.commands.registerCommand('maatgen.restoreFile', (fileId: string) => provider.restoreFile(fileId, true)),
     vscode.commands.registerCommand('maatgen.saveResponse', (uri?: vscode.Uri) => responseDocuments.save(uri)),

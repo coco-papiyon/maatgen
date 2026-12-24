@@ -109,7 +109,7 @@ describe('Shell', () => {
   it('renders the requested top menu order without a GitHub monitoring group', async () => {
     const { wrapper } = await mountShell('/');
     const labels = wrapper.findAll('.shell-nav > .shell-nav-link').map((link) => link.text());
-    expect(labels).toEqual(['Session', 'Issue', 'PR', 'Job', '設定', 'サーバ']);
+    expect(labels).toEqual(['Session', 'Issue', 'PR', 'Job', '設定', 'モデル', 'サーバ']);
     expect(wrapper.find('.shell-nav-group').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('GitHub監視');
   });
@@ -125,6 +125,22 @@ describe('Shell', () => {
     await router.push({ name: 'server-settings' });
     await flushPromises();
     expect(wrapper.find('.node-selector-toggle').exists()).toBe(true);
+  });
+
+  it('updates the Run model picker after saving a provider model list', async () => {
+    const { wrapper, router, api } = await mountShell('/models');
+    expect(wrapper.get('a.shell-nav-link.active').text()).toBe('モデル');
+    await wrapper.get('#provider-models-codex').setValue('model-added\n gpt-5.6-sol \nmodel-added');
+    await wrapper.get('form.model-settings-card').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.get('#provider-models-codex').element).toHaveProperty('value', 'model-added\ngpt-5.6-sol');
+    expect(wrapper.text()).toContain('保存しました');
+    expect((await api.listProviders()).providers[1]?.models).toContain('claude-opus-5');
+
+    await router.push({ name: 'sessions' });
+    await flushPromises();
+    expect(wrapper.findAll('select[aria-label="Model"] option').map((option) => option.text())).toContain('model-added');
   });
 
   it('adds a newly saved Node Name to the server selector and allows selecting it', async () => {

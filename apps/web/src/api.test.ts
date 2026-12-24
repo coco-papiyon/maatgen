@@ -32,6 +32,22 @@ describe('httpAgentApi', () => {
     ]);
   });
 
+  it('reads and saves model settings on the explicitly selected server', async () => {
+    const provider = { id: 'claude', label: 'Claude Code', models: ['new-model'] };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ providers: [provider] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify(provider)));
+    vi.stubGlobal('fetch', fetch);
+
+    await httpAgentApi.listProviders('upstream:upper-main', true);
+    await expect(httpAgentApi.setProviderModels('claude', ['new-model'], 'upstream:upper-main')).resolves.toEqual(provider);
+    expect(fetch).toHaveBeenNthCalledWith(1, '/api/upstreams/upper-main/api/v1/providers?includeUnavailable=true', expect.any(Object));
+    expect(fetch).toHaveBeenNthCalledWith(2, '/api/upstreams/upper-main/api/v1/providers/claude/models', expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ models: ['new-model'] }),
+    }));
+  });
+
   it('requests an opaque session cursor and returns the next page cursor', async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       sessions: [],
