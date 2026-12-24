@@ -30,7 +30,7 @@ func parseCommand(command string, depth int) ([]protocol.CommandSegment, error) 
 	segments := make([]protocol.CommandSegment, 0, len(parts))
 	var parseErr error
 	for _, part := range parts {
-		if _, syntaxErr := splitCommandParts(part, true); syntaxErr != nil {
+		if _, partErr := splitStaticCommand(part); partErr != nil {
 			segments = append(segments, unresolvedSegment(len(segments), part))
 			parseErr = ErrDynamicCommand
 			continue
@@ -118,15 +118,65 @@ func unresolvedSegment(index int, part string) protocol.CommandSegment {
 	return protocol.CommandSegment{Index: index, Command: strings.TrimSpace(part), Argv: []string{}}
 }
 
+// Split only at top-level boundaries. Unsupported syntax stays together as an
+// unresolved segment, without concealing the commands before and after it.
 func splitCommand(command string) ([]string, error) {
-	return splitCommandParts(command, false)
+	var parts []string
+	runes := []rune(command)
+	start, quote := 0, rune(0)
+	var stack []rune
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
+		if (c == '\\' && quote != '\'' && i+1 < len(runes) && shellEscapable(runes[i+1])) || (c == '`' && quote != '\'') {
+			i++
+			if i >= len(runes) {
+				return nil, ErrDynamicCommand
+			}
+			continue
+		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		switch c {
+		case '(', '{':
+			stack = append(stack, c)
+		case ')', '}':
+			if len(stack) == 0 || (c == ')' && stack[len(stack)-1] != '(') || (c == '}' && stack[len(stack)-1] != '{') {
+				return nil, ErrDynamicCommand
+			}
+			stack = stack[:len(stack)-1]
+		}
+		if len(stack) != 0 || !strings.ContainsRune("|&;\n", c) {
+			continue
+		}
+		part := strings.TrimSpace(string(runes[start:i]))
+		if part == "" {
+			return nil, ErrDynamicCommand
+		}
+		parts = append(parts, part)
+		if (c == '|' || c == '&') && i+1 < len(runes) && runes[i+1] == c {
+			i++
+		}
+		start = i + 1
+	}
+	if quote != 0 || len(stack) != 0 {
+		return nil, ErrDynamicCommand
+	}
+	if last := strings.TrimSpace(string(runes[start:])); last != "" {
+		parts = append(parts, last)
+	}
+	return parts, nil
 }
 
-// Keep unsupported balanced groups opaque when splitting so they cannot hide
-// adjacent commands. Strict validation still prevents rules from allowing them.
-func splitCommandParts(command string, strict bool) ([]string, error) {
+func splitStaticCommand(command string) ([]string, error) {
 	var parts []string
-	var groups []rune
 	start := 0
 	quote := rune(0)
 	escaped := false
@@ -152,21 +202,7 @@ func splitCommandParts(command string, strict bool) ([]string, error) {
 			continue
 		}
 		if char == '`' || char == '(' || char == ')' || char == '<' || char == '>' || char == '{' || char == '}' || (char == '$' && index+1 < len(runes) && runes[index+1] == '(') {
-			if strict || char == '`' {
-				return nil, ErrDynamicCommand
-			}
-		}
-		switch char {
-		case '(', '{':
-			groups = append(groups, char)
-		case ')', '}':
-			if len(groups) == 0 || (char == ')' && groups[len(groups)-1] != '(') || (char == '}' && groups[len(groups)-1] != '{') {
-				return nil, ErrDynamicCommand
-			}
-			groups = groups[:len(groups)-1]
-		}
-		if len(groups) > 0 {
-			continue
+			return nil, ErrDynamicCommand
 		}
 		separatorLength := 0
 		switch char {
@@ -188,7 +224,7 @@ func splitCommandParts(command string, strict bool) ([]string, error) {
 			start = index + 1
 		}
 	}
-	if quote != 0 || escaped || len(groups) > 0 {
+	if quote != 0 || escaped {
 		return nil, ErrDynamicCommand
 	}
 	last := strings.TrimSpace(string(runes[start:]))
