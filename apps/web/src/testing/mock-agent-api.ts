@@ -41,6 +41,11 @@ type EventListener = (event: SessionEvent) => void;
 
 const now = '2026-08-15T00:00:00Z';
 
+function compareSessionActivity(left: AgentSession, right: AgentSession): number {
+  return Date.parse(right.updatedAt ?? right.createdAt) - Date.parse(left.updatedAt ?? left.createdAt)
+    || (left.id < right.id ? 1 : left.id === right.id ? 0 : -1);
+}
+
 export class MockAgentApi implements AgentApi {
   private readonly sessions = new Map<string, AgentSession>();
   private readonly events = new Map<string, SessionEvent[]>();
@@ -68,8 +73,9 @@ export class MockAgentApi implements AgentApi {
   private readonly githubPulls: GitHubItem[] = mockGitHubPullRequests();
 
   constructor() {
-    for (const scenario of mockScenarios()) {
-      this.sessions.set(scenario.session.id, scenario.session);
+    for (const [index, scenario] of mockScenarios().entries()) {
+      const createdAt = new Date(Date.parse(now) - index * 60_000).toISOString();
+      this.sessions.set(scenario.session.id, { ...scenario.session, createdAt, updatedAt: createdAt });
       this.events.set(scenario.session.id, scenario.events);
       this.changes.set(scenario.session.id, scenario.changes);
       this.sourceStats.set(scenario.session.id, scenario.sourceStats);
@@ -111,11 +117,12 @@ export class MockAgentApi implements AgentApi {
     return clone(provider);
   }
 
-  async listSessions(cursor?: string, limit = 25, status: SessionStatusFilter = 'active', scope?: { nodeId: string; workspace: string }) {
+  async listSessions(cursor?: string, limit = 25, status: SessionStatusFilter = 'active', scope?: { nodeId: string; workspace?: string }) {
     const offset = cursor ? Number.parseInt(cursor, 10) : 0;
     const items = scope && scope.nodeId !== 'local' ? this.aggregateSessionsOverride?.filter((session) => session.nodeId === scope.nodeId) ?? [] : this.sessions.values();
     const sessions = [...items].filter((session) => (status === 'all' || session.status === status)
-      && (!scope || (session.workspaceKind === 'git_repository' && session.workspace === scope.workspace)));
+      && (!scope?.workspace || (session.workspaceKind === 'git_repository' && session.workspace === scope.workspace)))
+      .sort(compareSessionActivity);
     const page = sessions.slice(offset, offset + limit);
     const nextOffset = offset + page.length;
     return clone({
@@ -133,7 +140,7 @@ export class MockAgentApi implements AgentApi {
     if (this.aggregateSessionsOverride) {
       return clone({ sessions: this.aggregateSessionsOverride.slice(0, limit) });
     }
-    const sessions = [...this.sessions.values()].filter((session) => status === 'all' || session.status === status);
+    const sessions = [...this.sessions.values()].filter((session) => status === 'all' || session.status === status).sort(compareSessionActivity);
     return clone({ sessions: sessions.slice(0, limit).map((session) => ({ ...session, nodeId: 'local', nodeName: 'Local' })) });
   }
 
@@ -147,6 +154,7 @@ export class MockAgentApi implements AgentApi {
 
   async createSession(request: CreateSessionRequest): Promise<AgentSession> {
     const id = `mock-${this.sessions.size + 1}`;
+    const createdAt = new Date().toISOString();
     const session: AgentSession = {
       id,
       agent: request.agent,
@@ -154,7 +162,8 @@ export class MockAgentApi implements AgentApi {
       workspaceKind: 'git_repository' as const,
       status: 'active',
       triggerSource: 'manual',
-      createdAt: new Date().toISOString(),
+      createdAt,
+      updatedAt: createdAt,
     };
     this.sessions.set(id, session);
     this.events.set(id, []);
@@ -177,6 +186,7 @@ export class MockAgentApi implements AgentApi {
     if (session.status === 'closed') return;
     session.status = 'closed';
     session.closedAt = new Date().toISOString();
+    session.updatedAt = session.closedAt;
     for (const githubEvent of this.githubEvents.values()) {
       if (githubEvent.sessionId === session.id) this.closeGitHubMonitorEventInternal(githubEvent);
     }
@@ -186,6 +196,7 @@ export class MockAgentApi implements AgentApi {
     const session = this.requireSession(id);
     session.status = 'active';
     delete session.closedAt;
+    session.updatedAt = new Date().toISOString();
     return clone(session);
   }
 
@@ -449,6 +460,7 @@ export class MockAgentApi implements AgentApi {
     };
     events.push(event);
     this.events.set(sessionId, events);
+    this.requireSession(sessionId).updatedAt = event.timestamp;
     for (const listener of this.listeners.get(sessionId) ?? []) listener(clone(event));
   }
 

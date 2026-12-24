@@ -118,15 +118,23 @@ type AgentSession struct {
 	GitHubItemKind     *GitHubItemKind `json:"githubItemKind,omitempty"`
 	GitHubItemNumber   *int            `json:"githubItemNumber,omitempty"`
 	CreatedAt          time.Time       `json:"createdAt"`
+	UpdatedAt          time.Time       `json:"updatedAt,omitzero"`
 	ClosedAt           *time.Time      `json:"closedAt,omitempty"`
 	FirstPrompt        *string         `json:"firstPrompt,omitempty"`
 	ActiveRunStatus    *RunStatus      `json:"activeRunStatus,omitempty"`
 }
 
+func (s AgentSession) LastActivityAt() time.Time {
+	if s.UpdatedAt.IsZero() {
+		return s.CreatedAt
+	}
+	return s.UpdatedAt
+}
+
 // SessionCursor is the decoded keyset position used for session pagination.
 // Its wire representation is an opaque token owned by the HTTP API.
 type SessionCursor struct {
-	CreatedAt time.Time
+	UpdatedAt time.Time
 	ID        string
 }
 

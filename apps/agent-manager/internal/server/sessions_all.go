@@ -94,7 +94,7 @@ func fetchRemoteSessions(proxy http.Handler, limit int, status protocol.SessionS
 // registerAggregateSessionRoute implements ADR-009 Decision 5.1: GET
 // /api/sessions/all fans the existing per-node "GET /api/v1/sessions" out to
 // every reachable node (this node, every connected downstream node, and
-// every connected upstream node) and merges the results by createdAt. It
+// every connected upstream node) and merges the results by last activity. It
 // reuses the exact same proxying this node already does for
 // /api/nodes/{id}/... and /api/upstreams/{id}/... (Decision 2): no new wire
 // format, just an in-process ServeHTTP through each node's existing proxy
@@ -151,7 +151,16 @@ func registerAggregateSessionRoute(mux *http.ServeMux, sessions SessionReader, r
 				})
 			}
 		}
-		sort.Slice(merged, func(i, j int) bool { return merged[i].CreatedAt.After(merged[j].CreatedAt) })
+		sort.Slice(merged, func(i, j int) bool {
+			left, right := merged[i], merged[j]
+			if order := left.LastActivityAt().Compare(right.LastActivityAt()); order != 0 {
+				return order > 0
+			}
+			if left.ID != right.ID {
+				return left.ID > right.ID
+			}
+			return left.NodeID < right.NodeID
+		})
 		if len(merged) > limit {
 			merged = merged[:limit]
 		}

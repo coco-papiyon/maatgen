@@ -80,11 +80,18 @@ describe('Shell', () => {
   it('finds repository sessions beyond the first unfiltered page', async () => {
     localStorage.setItem('maatgen.showAllServers', '0');
     const api = new MockAgentApi();
-    for (let index = 0; index < 25; index++) {
-      await api.createSession({ agent: 'codex', workspace: 'C:/demo/other' });
-    }
     const workspace = 'C:/demo/outside-first-page';
-    await api.createSession({ agent: 'codex', workspace });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-08-16T00:00:00Z'));
+      await api.createSession({ agent: 'codex', workspace });
+      vi.setSystemTime(new Date('2026-08-16T00:01:00Z'));
+      for (let index = 0; index < 25; index++) {
+        await api.createSession({ agent: 'codex', workspace: 'C:/demo/other' });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
     const { wrapper } = await mountShell('/', api);
     const repository = wrapper.get<HTMLSelectElement>('select.shell-repository');
     const options = Array.from(repository.element.options);

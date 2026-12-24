@@ -58,6 +58,10 @@ func (s *Store) AppendEvent(ctx context.Context, event protocol.SessionEvent) (p
 	if err != nil {
 		return protocol.SessionEvent{}, fmt.Errorf("append event: %w", err)
 	}
+	updatedAt := event.Timestamp.UnixMilli()
+	if _, err := tx.ExecContext(ctx, "UPDATE sessions SET updated_at_ms = ? WHERE id = ? AND updated_at_ms < ?", updatedAt, event.SessionID, updatedAt); err != nil {
+		return protocol.SessionEvent{}, fmt.Errorf("append event: update session time: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return protocol.SessionEvent{}, fmt.Errorf("append event: commit: %w", err)
 	}

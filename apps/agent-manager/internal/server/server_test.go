@@ -391,7 +391,7 @@ func TestSessionAPIValidationAndNotFound(t *testing.T) {
 func TestSessionListCursor(t *testing.T) {
 	createdAt := time.Date(2026, 8, 15, 3, 0, 0, 0, time.UTC)
 	reader := &fakeSessionReader{sessions: []protocol.AgentSession{
-		{ID: "session-2", Agent: protocol.AgentCodex, Status: protocol.SessionActive, CreatedAt: createdAt},
+		{ID: "session-2", Agent: protocol.AgentCodex, Status: protocol.SessionActive, CreatedAt: createdAt, UpdatedAt: createdAt.Add(time.Hour)},
 		{ID: "session-1", Agent: protocol.AgentCodex, Status: protocol.SessionClosed, CreatedAt: createdAt.Add(-time.Minute)},
 	}}
 	handler := New(testConfig(), reader, nil).Handler()
@@ -411,7 +411,7 @@ func TestSessionListCursor(t *testing.T) {
 
 	second := httptest.NewRecorder()
 	handler.ServeHTTP(second, apiRequest(http.MethodGet, "/api/v1/sessions?limit=1&cursor="+page.NextCursor))
-	if second.Code != http.StatusOK || reader.cursor == nil || reader.cursor.ID != "session-2" || !reader.cursor.CreatedAt.Equal(createdAt) {
+	if second.Code != http.StatusOK || reader.cursor == nil || reader.cursor.ID != "session-2" || !reader.cursor.UpdatedAt.Equal(createdAt.Add(time.Hour)) {
 		t.Fatalf("second page status = %d, cursor = %#v", second.Code, reader.cursor)
 	}
 

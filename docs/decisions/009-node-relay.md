@@ -122,7 +122,7 @@ X-Maatgen-Node-Token: (任意、今回は未検証)
 
 Chat／Diff／Usageなどはノードごとのまま、**Session一覧だけ**を全ノード横断で見られるようにする拡張。当初は将来の拡張ポイントとして設計のみ確定させていたが、以下の方針で実装済み。**Decision 1〜4（接続確立・共通I/F・ノード識別・ノードレジストリ）は一切変更していない。**
 
-- `GET /api/sessions/all`（`internal/server/sessions_all.go`）が、ローカル自身と、`RelayController.ListNodes`で`connected`な下位ノード、`UpstreamLister`で`connected`な上位ノードそれぞれに対し、既存の`NodeProxy`／`UpstreamProxyProvider`が返すハンドラへ`GET /api/v1/sessions`を並行にファンアウトし、`createdAt`降順でマージして返す。一部ノードの取得失敗は`unavailableNodes`に列挙するだけで、全体は失敗させない（下記5.1本文の「一部ノードの失敗を許容する」方針通り）。
+- `GET /api/sessions/all`（`internal/server/sessions_all.go`）が、ローカル自身と、`RelayController.ListNodes`で`connected`な下位ノード、`UpstreamLister`で`connected`な上位ノードそれぞれに対し、既存の`NodeProxy`／`UpstreamProxyProvider`が返すハンドラへ`GET /api/v1/sessions`を並行にファンアウトし、`updatedAt`降順でマージして返す。更新時刻を返さないノードのSessionは`createdAt`で比較する。一部ノードの取得失敗は`unavailableNodes`に列挙する。
 - レスポンス型`protocol.NodeScopedSession`（`AgentSession`を埋め込み、`nodeId`／`nodeName`を追加するだけ）は集約専用で、下位ノード自身の`GET /api/v1/sessions`や`local`単体表示は今まで通り`AgentSession`のみを返す。
 - Web UI（`apps/web/src/App.vue`）はSessionサイドバーに「全サーバ」トグルを追加し、オンの間だけ`listAllSessions()`の結果を表示する。Sessionを選ぶと、そのSessionが属するノードが現在選択中のノードと異なる場合だけ[Decision 5](#5-web-uiは単一ノード切替方式とし複数ノードの一括表示は行わない)の単一ノード切替（`selectNode`）に委譲し、切替完了後に該当Sessionを開く（`pendingSessionId`で一度だけ受け渡す）。同じノードならその場で直接開く。
 - 各Sessionの状態ドットは、closedならグレー、activeならそのSessionが属するノードidから決定的に選ばれる色（`apps/web/src/nodeColors.ts`、ハッシュ→固定パレット、サーバ側に保存しない）で表示する。
@@ -130,7 +130,7 @@ Chat／Diff／Usageなどはノードごとのまま、**Session一覧だけ**�
 以下は実装時に踏襲した設計上の前提（当初の記述）：
 
 - **Session IDは追加の名前空間なしにノード横断で衝突しない**：`session.generateID()`は128bitの暗号論的乱数（`crypto/rand`由来の32文字hex、`session_`prefix付き）であり、衝突確率は無視できる。将来ノードをまたいでSessionを一意に扱う際も、`nodeId`との複合を必須にする必要はない（UIでのキー付けには`${nodeId}:${session.id}`を推奨するが、これは衝突対策ではなく単なる描画・ルーティング上の便宜）。この不変条件（Session IDの生成方式を連番などへ変更しない）を将来にわたって維持する。
-- **集約は新しい合成レイヤーとして追加し、下位ノードのSchema／APIには触れない**：全ノード横断一覧は、上位ノードが`GET /api/nodes`で得られる`connected`ノード一覧に対し、既存の`GET /api/nodes/{nodeId}/api/sessions`（Decision 2のプロキシ、下位の`GET /api/sessions`をそのまま中継）を並行にファンアウトし、結果を`createdAt`でマージソートするだけで実現できる。新しいエンドポイント案：`GET /api/sessions/all`。
+- **集約は各ノードの共通APIを再利用する**。上位ノードは接続中の下位ノードのSession一覧をDecision 2のプロキシ経由で並行取得し、更新時刻でマージする。集約は`GET /api/sessions/all`で提供する。
 - **ノード情報の付与は集約結果にだけ行い、`protocol.AgentSession`本体は変更しない**：`packages/protocol`に`AgentSession`を包む新しい型（例：`NodeScopedSession = AgentSession & { nodeId: string; nodeName: string }`）を追加し、これは集約エンドポイントのレスポンス専用とする。下位ノード自身のSession一覧APIや`local`単体表示は今まで通り`AgentSession`のみを返す。
 - **一部ノードの失敗を許容する**：ファンアウト中に特定ノードが切断・タイムアウトした場合でも、他ノードの結果は返す（該当ノードは`partial`扱いとしてUIへ「一部ノードから取得できませんでした」を表示する）。1ノードの不調が全体を止めないことを、集約APIの必須要件として先に決めておく。
 - **一覧からSessionを選ぶと、Decision 5の単一ノード切替（ノードセレクタ＋`HttpAgentApi`のbase URL切替）へ委譲する**：集約ビューはあくまで「どのノードのどのSessionを見るか」を選ぶランチャーであり、Chat／Diff／Usageを複数ノード分同時に描画する独自UIは持たない。これにより集約ビュー追加時もChat以下の既存実装は無改造のままでよい。

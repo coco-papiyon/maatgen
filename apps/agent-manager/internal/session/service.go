@@ -32,7 +32,7 @@ type Store interface {
 	CreateSession(ctx context.Context, session protocol.AgentSession) error
 	GetSession(ctx context.Context, id string) (protocol.AgentSession, error)
 	CloseSession(ctx context.Context, id string, closedAt time.Time) error
-	ReopenSession(ctx context.Context, id string) error
+	ReopenSession(ctx context.Context, id string, reopenedAt time.Time) error
 	ReplaceSourceStats(ctx context.Context, stats protocol.SourceStats) error
 	// CloseMonitorEventForSession closes the GitHub monitor event (Job) that
 	// created this session, if any, cascading a Session close into closing
@@ -101,6 +101,7 @@ func (s *Service) CreateSession(ctx context.Context, request protocol.CreateSess
 	if triggerSource == "" {
 		triggerSource = protocol.TriggerSourceManual
 	}
+	createdAt := s.now().UTC()
 	created := protocol.AgentSession{
 		ID: id, Agent: request.Agent, Workspace: workspace, WorkspaceKind: protocol.WorkspaceDirectory,
 		Status: protocol.SessionActive, TriggerSource: triggerSource,
@@ -108,7 +109,8 @@ func (s *Service) CreateSession(ctx context.Context, request protocol.CreateSess
 		GitHubRuleID:       request.GitHubRuleID,
 		GitHubItemKind:     request.GitHubItemKind,
 		GitHubItemNumber:   request.GitHubItemNumber,
-		CreatedAt:          s.now().UTC(),
+		CreatedAt:          createdAt,
+		UpdatedAt:          createdAt.Truncate(time.Millisecond),
 	}
 	if isRepository {
 		created.WorkspaceKind = protocol.WorkspaceGitRepository
@@ -172,7 +174,7 @@ func (s *Service) ReopenSession(ctx context.Context, id string) (protocol.AgentS
 	if strings.TrimSpace(id) == "" {
 		return protocol.AgentSession{}, fmt.Errorf("%w: session ID is required", ErrInvalidRequest)
 	}
-	if err := s.store.ReopenSession(ctx, id); err != nil {
+	if err := s.store.ReopenSession(ctx, id, s.now().UTC()); err != nil {
 		return protocol.AgentSession{}, err
 	}
 	return s.store.GetSession(ctx, id)

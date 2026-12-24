@@ -265,7 +265,7 @@ func (f *fakeStore) CloseSession(_ context.Context, id string, at time.Time) err
 	f.session.ClosedAt = &at
 	return nil
 }
-func (f *fakeStore) ReopenSession(_ context.Context, id string) error {
+func (f *fakeStore) ReopenSession(_ context.Context, id string, _ time.Time) error {
 	if f.session.ID != id {
 		return storage.ErrNotFound
 	}

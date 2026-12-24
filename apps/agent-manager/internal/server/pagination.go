@@ -11,12 +11,12 @@ import (
 )
 
 type sessionCursorPayload struct {
-	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 	ID        string    `json:"id"`
 }
 
 func encodeSessionCursor(session protocol.AgentSession) (string, error) {
-	payload, err := json.Marshal(sessionCursorPayload{CreatedAt: session.CreatedAt.UTC(), ID: session.ID})
+	payload, err := json.Marshal(sessionCursorPayload{UpdatedAt: session.LastActivityAt().UTC(), ID: session.ID})
 	if err != nil {
 		return "", err
 	}
@@ -35,8 +35,8 @@ func decodeSessionCursor(value string) (*protocol.SessionCursor, error) {
 	if err := json.Unmarshal(payload, &cursor); err != nil {
 		return nil, err
 	}
-	if cursor.CreatedAt.IsZero() || strings.TrimSpace(cursor.ID) == "" {
+	if cursor.UpdatedAt.IsZero() || strings.TrimSpace(cursor.ID) == "" {
 		return nil, errors.New("cursor fields are required")
 	}
-	return &protocol.SessionCursor{CreatedAt: cursor.CreatedAt.UTC(), ID: cursor.ID}, nil
+	return &protocol.SessionCursor{UpdatedAt: cursor.UpdatedAt.UTC(), ID: cursor.ID}, nil
 }

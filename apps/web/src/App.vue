@@ -65,6 +65,10 @@ const reasoningEffort = ref<ReasoningEffort | ''>('');
 const autoApprove = ref(false);
 const nextSessionCursor = ref('');
 const loadingMoreSessions = ref(false);
+const sessionPageSize = 25;
+let localSessionListRequest = 0;
+let repositorySessionListRequest = 0;
+let aggregateSessionListRequest = 0;
 const sessionStatusFilterKey = 'maatgen.sessionStatusFilter';
 const storedSessionStatusFilter = localStorage.getItem(sessionStatusFilterKey) as SessionStatusFilter | null;
 const sessionStatusFilter = ref<SessionStatusFilter>(
@@ -768,30 +772,37 @@ function parseApprovalRule(value: string): string[] {
   });
 }
 
+// Activity can move sessions across page boundaries, so refresh the loaded window from its start.
+async function readSessionWindow(count: number, status: SessionStatusFilter, scope: { nodeId: string; workspace?: string }) {
+  const sessions: AgentSession[] = [];
+  let nextCursor: string | undefined;
+  while (count > 0) {
+    const limit = Math.min(count, 500);
+    const page = await api.listSessions(nextCursor, limit, status, scope);
+    sessions.push(...page.sessions);
+    nextCursor = page.nextCursor;
+    if (!nextCursor) break;
+    count -= limit;
+  }
+  return { sessions, nextCursor: nextCursor ?? '' };
+}
+
 async function refreshSessions(reset = false) {
   const nodeId = selectedNodeId.value;
   const status = sessionStatusFilter.value;
-  const page = await api.listSessions(undefined, 25, status);
+  const request = ++localSessionListRequest;
+  const previousCursor = nextSessionCursor.value;
+  const count = reset ? sessionPageSize : Math.max(sessionPageSize, sessions.value.length);
+  const page = await readSessionWindow(count, status, { nodeId });
   if (nodeId !== selectedNodeId.value || status !== sessionStatusFilter.value) return;
-  if (reset || sessions.value.length === 0) {
-    sessions.value = page.sessions;
-    nextSessionCursor.value = page.nextCursor ?? '';
-  } else {
-    sessions.value = mergeSessionPage(sessions.value, page.sessions);
-  }
+  if (request !== localSessionListRequest || (!reset && previousCursor !== nextSessionCursor.value)) return;
+  sessions.value = page.sessions;
+  nextSessionCursor.value = page.nextCursor;
   if (selected.value) {
     selected.value = sessions.value.find((item) => item.id === selected.value?.id) ?? selected.value;
   }
-  await refreshUnreadSessions(sessions.value);
+  await refreshUnreadSessions(page.sessions.slice(0, sessionPageSize));
   if (nodeContextReady) await refreshSessionSidebar(reset);
-}
-
-function mergeSessionPage(previous: AgentSession[], page: AgentSession[]) {
-  // Keep sessions loaded beyond the refreshed first page.
-  const oldestFetched = page.at(-1)?.createdAt;
-  if (oldestFetched === undefined) return page;
-  const newestIDs = new Set(page.map((session) => session.id));
-  return [...page, ...previous.filter((session) => !newestIDs.has(session.id) && session.createdAt < oldestFetched)];
 }
 
 async function refreshRepositoryOptions() {
@@ -822,22 +833,25 @@ async function refreshSessionSidebar(reset = false) {
     if (showAllServers.value) await refreshAllServerSessions();
     return;
   }
-  const page = await api.listSessions(undefined, 25, query.status, query.repository);
-  if (query !== repositoryQuery.value) return;
-  if (reset || repositorySessions.value.length === 0 || !page.nextCursor) {
-    repositorySessions.value = page.sessions;
-    repositoryNextCursor.value = page.nextCursor ?? '';
-  } else {
-    repositorySessions.value = mergeSessionPage(repositorySessions.value, page.sessions);
-  }
-  if (query.repository.nodeId === selectedNodeId.value) await refreshUnreadSessions(page.sessions);
+  const request = ++repositorySessionListRequest;
+  const previousCursor = repositoryNextCursor.value;
+  const count = reset ? sessionPageSize : Math.max(sessionPageSize, repositorySessions.value.length);
+  const page = await readSessionWindow(count, query.status, query.repository);
+  if (query !== repositoryQuery.value || request !== repositorySessionListRequest) return;
+  if (!reset && previousCursor !== repositoryNextCursor.value) return;
+  repositorySessions.value = page.sessions;
+  repositoryNextCursor.value = page.nextCursor;
+  if (query.repository.nodeId === selectedNodeId.value) await refreshUnreadSessions(page.sessions.slice(0, sessionPageSize));
 }
 
 // ADR-009 Decision 5.1: refreshes the cross-server aggregate list. Kept
 // deliberately simple (no cursor-based "load more" across nodes) — the
 // endpoint itself just fans out and truncates to `limit`.
 async function refreshAllServerSessions() {
-  const response = await api.listAllSessions(100, sessionStatusFilter.value);
+  const request = ++aggregateSessionListRequest;
+  const status = sessionStatusFilter.value;
+  const response = await api.listAllSessions(100, status);
+  if (request !== aggregateSessionListRequest || status !== sessionStatusFilter.value) return;
   allServerSessions.value = response.sessions;
   await refreshUnreadSessions(allServerSessions.value);
 }
@@ -904,7 +918,7 @@ async function loadMoreSessions() {
   const nodeId = selectedNodeId.value;
   loadingMoreSessions.value = true;
   try {
-    const page = await api.listSessions(cursor, 25, status, query?.repository);
+    const page = await api.listSessions(cursor, sessionPageSize, status, query?.repository ?? { nodeId });
     if (query !== repositoryQuery.value || cursor !== sidebarNextCursor.value || status !== sessionStatusFilter.value) return;
     if (!query && nodeId !== selectedNodeId.value) return;
     const items = query ? repositorySessions : sessions;
@@ -1118,6 +1132,7 @@ async function sendPrompt() {
       ...(autoApprove.value ? { autoApprove: true } : {}),
     });
     await refreshSelected();
+    await refreshSessions();
     scrollTimelineToBottom();
   });
 }
@@ -1214,12 +1229,6 @@ async function closeSession() {
     selected.value = await api.closeSession(selected.value!.id);
     eventStream?.stop();
     eventStream = undefined;
-    if (sessionStatusFilter.value === 'active') {
-      sessions.value = sessions.value.filter((session) => session.id !== selected.value!.id);
-    } else {
-      const index = sessions.value.findIndex((session) => session.id === selected.value!.id);
-      if (index !== -1) sessions.value[index] = selected.value!;
-    }
     await refreshSessions();
   });
 }
@@ -1228,13 +1237,7 @@ async function reopenSession() {
   if (!selected.value) return;
   await act(async () => {
     selected.value = await api.reopenSession(selected.value!.id);
-    const index = sessions.value.findIndex((session) => session.id === selected.value!.id);
-    if (index !== -1) sessions.value[index] = selected.value!;
-    if (sessionStatusFilter.value === 'active') {
-      if (sessions.value.findIndex((s) => s.id === selected.value!.id) !== -1) {
-        await refreshSessions();
-      }
-    }
+    await refreshSessions();
     startEventStream(selected.value!.id);
   });
 }
@@ -1545,7 +1548,7 @@ watch([usageSummaryGranularity, usageSummaryProvider, usageSummaryModel], () => 
           <span class="session-meta">
             <span class="mini-dot" :class="item.session.status" :style="sessionDotStyle(item.session.status, item.nodeId)" />{{ directoryName(item.session.workspace) }} · {{ item.session.agent }}<template v-if="item.nodeName"> · {{ item.nodeName }}</template>
           </span>
-          <span class="session-time">{{ formatRelativeTime(item.session.createdAt) }}に作成</span>
+          <span class="session-time">{{ formatRelativeTime(item.session.updatedAt ?? item.session.createdAt) }}に更新</span>
         </button>
       </nav>
       <button v-if="sidebarNextCursor" class="load-more" :disabled="loadingMoreSessions" @click="loadMoreSessions">
